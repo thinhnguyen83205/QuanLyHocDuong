@@ -1,0 +1,233 @@
+// =============================================================================
+// Quản Lý Trường Học — Prisma schema (PostgreSQL)
+// =============================================================================
+// Quan hệ chính:
+// - Role 1—n User: mỗi user thuộc một role; phân quyền tập trung ở Role.
+// - User 1—1 Student | 1—1 Teacher: một tài khoản chỉ gắn một trong hai hồ sơ
+//   (Student hoặc Teacher); ràng buộc XOR do tầng ứng dụng + role.
+// - Class n—1 Teacher (GVCN): trường teacherId là giáo viên chủ nhiệm lớp;
+//   một giáo viên có thể chủ nhiệm nhiều lớp.
+// - Student n—1 Class: học sinh thuộc tối đa một lớp (classId nullable).
+// - Subject n—1 Teacher: mỗi bản ghi môn gán một giáo viên phụ trách;
+//   một giáo viên có thể phụ trách nhiều môn.
+// - Schedule n—1 Class, n—1 Subject, n—1 Teacher: TKB gắn lớp + môn + giáo
+//   viên dạy + khung giờ.
+// - Score n—1 Student, n—1 Subject: điểm theo cặp (học sinh, môn), unique.
+//
+// Trường Score.average:
+// - Prisma không hỗ trợ cột GENERATED trong file schema. Cách làm khuyến nghị:
+//   (1) Middleware Prisma / service: trước khi create/update Score, set average
+//       theo công thức (ví dụ trọng số: (score15*1 + scoreMid*2 + scoreFinal*3)/6
+//       hoặc trung bình cộng khi đủ 3 cột).
+//   (2) Hoặc migration SQL thủ công: ADD COLUMN ... GENERATED ALWAYS AS (...) STORED.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Giới tính học sinh
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+/// Thứ trong tuần (TKB)
+enum DayOfWeek {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+/// Điểm danh theo ngày
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+}
+
+/// 1 Role — n User
+model Role {
+  id    Int    @id @default(autoincrement())
+  name  String @unique
+  users User[]
+}
+
+/// Tài khoản đăng nhập — n User — 1 Role
+model User {
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  password  String
+  roleId    Int
+  role      Role     @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  /// Hồ sơ học sinh (tối đa một), khi user là học sinh
+  student   Student?
+  /// Hồ sơ giáo viên (tối đa một), khi user là giáo viên
+  teacher   Teacher?
+
+  @@index([roleId])
+}
+
+/// Học sinh — 1—1 User; n—1 Class (optional)
+model Student {
+  id           Int      @id @default(autoincrement())
+  userId       Int      @unique
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name         String
+  dob          DateTime @db.Date
+  gender       Gender
+  address      String?
+  phone        String?
+  parentName   String?
+  parentPhone  String?
+  classId      Int?
+  class        Class?   @relation(fields: [classId], references: [id], onDelete: SetNull)
+  scores       Score[]
+  attendances  Attendance[]
+
+  @@index([classId])
+}
+
+/// Giáo viên — 1—1 User; 1—n Class (chủ nhiệm); 1—n Subject; tham gia Schedule
+model Teacher {
+  id               Int        @id @default(autoincrement())
+  userId           Int        @unique
+  user             User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name             String
+  email            String
+  phone            String?
+  dateOfBirth      DateTime?  @db.Date
+  gender           Gender?
+  address          String?
+  qualifications   String?
+  homeroomClasses  Class[]    @relation("HomeroomTeacher")
+  subjects         Subject[]
+  schedules        Schedule[]
+
+  @@index([email])
+}
+
+/// Lớp học — n—1 Teacher (GVCN); 1—n Student; có TKB
+model Class {
+  id        Int        @id @default(autoincrement())
+  name      String
+  grade     Int
+  room      String?
+  capacity  Int        @default(40)
+  teacherId Int?
+  teacher   Teacher?   @relation("HomeroomTeacher", fields: [teacherId], references: [id], onDelete: Restrict)
+  students  Student[]
+  schedules Schedule[]
+
+  @@index([teacherId])
+  @@index([grade])
+}
+
+/// Môn học — n—1 Teacher; 1—n Score; xuất hiện trên TKB
+model Subject {
+  id          Int        @id @default(autoincrement())
+  name        String
+  code        String     @default("")
+  description String     @default("")
+  credits     Int        @default(2)
+  color       String     @default("blue")
+  teacherId   Int
+  teacher     Teacher    @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+  scores      Score[]
+  schedules   Schedule[]
+
+  @@index([teacherId])
+}
+
+/// Thời khóa biểu: (Class + Subject + Teacher) tại một slot thời gian
+model Schedule {
+  id        Int       @id @default(autoincrement())
+  classId   Int
+  subjectId Int
+  teacherId Int
+  dayOfWeek DayOfWeek
+  /// Tiết 1–5 (khớp UI lưới TKB)
+  period    Int       @default(1)
+  room      String?
+  /// Giờ bắt đầu / kết thúc (chỉ phần giờ, PostgreSQL TIME)
+  startTime DateTime  @db.Time(6)
+  endTime   DateTime  @db.Time(6)
+
+  class   Class   @relation(fields: [classId], references: [id], onDelete: Cascade)
+  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  teacher Teacher @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+
+  /// Tránh trùng tiết cùng lớp cùng thứ cùng giờ bắt đầu
+  @@unique([classId, dayOfWeek, startTime])
+  @@index([teacherId, dayOfWeek])
+  @@index([classId, dayOfWeek])
+  @@index([classId, dayOfWeek, period])
+}
+
+/// Điểm số theo học sinh + môn (một bản ghi / cặp)
+/// average: cập nhật từ ứng dụng hoặc trigger DB (xem header file)
+model Score {
+  id         Int     @id @default(autoincrement())
+  studentId  Int
+  subjectId  Int
+  score15    Float?
+  scoreMid   Float?
+  scoreFinal Float?
+  /// Trung bình — nên đồng bộ với score15/scoreMid/scoreFinal (middleware/SQL)
+  average    Float?
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, subjectId])
+  @@index([subjectId])
+}
+
+/// Điểm danh: một bản ghi / (học sinh, ngày)
+model Attendance {
+  id        Int              @id @default(autoincrement())
+  studentId Int
+  student   Student          @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  date      DateTime         @db.Date
+  status    AttendanceStatus
+
+  @@unique([studentId, date])
+  @@index([date])
+  @@index([studentId, date])
+}
+
+// -----------------------------------------------------------------------------
+// Restaurant menu (Farm-to-Table / menu UI)
+// -----------------------------------------------------------------------------
+
+/// Danh mục món: Starter, Main, Dessert, …
+model Category {
+  id        Int        @id @default(autoincrement())
+  name      String     @unique
+  menuItems MenuItem[]
+
+  @@map("menu_categories")
+}
+
+/// Món trong thực đơn
+model MenuItem {
+  id          Int      @id @default(autoincrement())
+  name        String
+  description String
+  price       Float
+  image       String
+  categoryId  Int
+  category    Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@index([categoryId])
+  @@map("menu_items")
+}

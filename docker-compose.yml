@@ -1,0 +1,18 @@
+# PostgreSQL cho Prisma migrate — cần Docker Desktop: https://docs.docker.com/desktop/
+# Chạy: docker compose up -d
+# Sau đó: cd backend && npx prisma migrate dev && npx prisma db seed
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: qlhocduong
+    volumes:
+      - qlhocduong_pgdata:/var/lib/postgresql/data
+
+volumes:
+  qlhocduong_pgdata:

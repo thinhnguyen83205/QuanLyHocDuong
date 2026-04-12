@@ -1,0 +1,31 @@
+{
+  "name": "qlhocduong-backend",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "dev": "node src/server.js",
+    "start": "node src/server.js",
+    "db:generate": "node -r ./load-env.js ./node_modules/prisma/build/index.js generate",
+    "db:migrate": "node -r ./load-env.js ./node_modules/prisma/build/index.js migrate dev",
+    "db:deploy": "node -r ./load-env.js ./node_modules/prisma/build/index.js migrate deploy",
+    "db:seed": "node -r ./load-env.js ./node_modules/prisma/build/index.js db seed",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "prisma": "5.22.0"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.22.0",
+    "cors": "^2.8.6",
+    "dotenv": "^17.4.1",
+    "express": "^5.1.0"
+  },
+  "prisma": {
+    "seed": "node prisma/seed.js"
+  }
+}
