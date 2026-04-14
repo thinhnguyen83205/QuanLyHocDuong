@@ -1,6 +1,19 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef, type ChangeEvent } from "react";
+import { Link } from "react-router";
 import { motion } from "framer-motion";
-import { Plus, Search, Edit, Trash2, Eye, Filter, Download, Upload } from "lucide-react";
+import {
+  Plus,
+  Search,
+  Edit,
+  Trash2,
+  Eye,
+  Filter,
+  ListFilter,
+  Download,
+  Upload,
+  KeyRound,
+  Printer,
+} from "lucide-react";
 import Modal from "../components/Modal";
 import StudentForm from "../components/StudentForm";
 import { Card } from "../components/Card";
@@ -8,9 +21,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { MotionButton } from "../components/MotionButton";
 import { api } from "../../lib/api";
 import { alertApiError } from "../../lib/httpError";
+import { StudentQrThumb } from "../components/StudentQrThumb";
 
 interface Student {
   id: number;
+  studentCode: string;
+  intakeYear?: number;
+  majorCode?: string;
   name: string;
   dateOfBirth: string;
   gender: string;
@@ -21,6 +38,9 @@ interface Student {
   parentName: string;
   parentPhone: string;
   avatar: string;
+  accountActive?: boolean;
+  hasLoggedIn?: boolean;
+  lastLoginAt?: string | null;
 }
 
 const Students = () => {
@@ -42,21 +62,68 @@ const Students = () => {
     loadStudents();
   }, [loadStudents]);
 
+  useEffect(() => {
+    setUserRole(localStorage.getItem("userRole") || "");
+  }, []);
+
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedClass, setSelectedClass] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "locked" | "first">("all");
+  const [userRole, setUserRole] = useState(() => localStorage.getItem("userRole") || "");
+  const [resetTarget, setResetTarget] = useState<Student | null>(null);
+  const [newPassword, setNewPassword] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [viewingStudent, setViewingStudent] = useState<Student | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   const classes = ["Tất cả", "10A1", "10B1", "11B2", "12A3"];
 
   const filteredStudents = students.filter((student) => {
+    const q = searchTerm.toLowerCase();
     const matchesSearch =
-      student.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      student.email.toLowerCase().includes(searchTerm.toLowerCase());
+      student.name.toLowerCase().includes(q) ||
+      student.email.toLowerCase().includes(q) ||
+      (student.studentCode && student.studentCode.toLowerCase().includes(q));
     const matchesClass = selectedClass === "all" || student.className === selectedClass;
-    return matchesSearch && matchesClass;
+    const active = student.accountActive !== false;
+    const logged = Boolean(student.hasLoggedIn);
+    const matchesStatus =
+      statusFilter === "all" ||
+      (statusFilter === "active" && active && logged) ||
+      (statusFilter === "locked" && !active) ||
+      (statusFilter === "first" && active && !logged);
+    return matchesSearch && matchesClass && matchesStatus;
   });
+
+  const isAdmin = userRole === "ADMIN";
+
+  const submitResetPassword = async () => {
+    if (!resetTarget || newPassword.length < 8) {
+      alert("Mật khẩu tối thiểu 8 ký tự.");
+      return;
+    }
+    try {
+      await api.post("admin/reset-password", { studentId: resetTarget.id, newPassword });
+      setResetTarget(null);
+      setNewPassword("");
+      alert("Đã đặt lại mật khẩu.");
+    } catch (err) {
+      alertApiError(err, "Không đặt lại được mật khẩu.", "Admin");
+    }
+  };
+
+  const toggleStudentActive = async (student: Student) => {
+    const currentlyActive = student.accountActive !== false;
+    const next = !currentlyActive;
+    if (!confirm(currentlyActive ? "Khóa tài khoản học sinh này?" : "Mở khóa tài khoản học sinh này?")) return;
+    try {
+      await api.patch(`admin/students/${student.id}/account`, { isActive: next });
+      await loadStudents();
+    } catch (err) {
+      alertApiError(err, "Không cập nhật được trạng thái.", "Admin");
+    }
+  };
 
   const handleAddStudent = () => {
     setEditingStudent(null);
@@ -80,6 +147,26 @@ const Students = () => {
 
   const handleViewStudent = (student: Student) => {
     setViewingStudent(student);
+  };
+
+  const handleImportExcel = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      const { data } = await api.post<{ createdCount: number; errors: { row: number; message: string }[] }>(
+        "students/import",
+        fd,
+      );
+      const errN = data.errors?.length ?? 0;
+      alert(`Đã nhập thành công ${data.createdCount} học sinh.${errN ? ` Có ${errN} dòng lỗi (xem console).` : ""}`);
+      if (errN && data.errors?.length) console.warn("Import errors:", data.errors);
+      await loadStudents();
+    } catch (err) {
+      alertApiError(err, "Nhập Excel thất bại — kiểm tra định dạng file và quyền đăng nhập.", "Nhập thất bại");
+    }
+    e.target.value = "";
   };
 
   const handleSaveStudent = async (studentData: Partial<Student>) => {
@@ -117,7 +204,7 @@ const Students = () => {
             <Search className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
             <input
               type="text"
-              placeholder="Tìm kiếm theo tên, email..."
+              placeholder="Tìm theo tên, email, mã HS..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full rounded-xl border border-gray-200 py-2.5 pl-10 pr-4 outline-none transition-shadow focus:border-primary/40 focus:ring-2 focus:ring-primary/25"
@@ -139,11 +226,36 @@ const Students = () => {
                 ))}
               </select>
             </div>
+            <div className="relative">
+              <ListFilter className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+                className="appearance-none rounded-xl border border-gray-200 bg-white py-2.5 pl-10 pr-8 outline-none focus:ring-2 focus:ring-primary/25"
+              >
+                <option value="all">Mọi trạng thái</option>
+                <option value="active">Đã từng đăng nhập</option>
+                <option value="first">Chưa đăng nhập lần nào</option>
+                <option value="locked">Đã khóa</option>
+              </select>
+            </div>
             <MotionButton type="button" variant="secondary" className="!py-2.5">
               <Download className="h-4 w-4" />
               Xuất Excel
             </MotionButton>
-            <MotionButton type="button" variant="secondary" className="!py-2.5">
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".xlsx,.xls"
+              className="hidden"
+              onChange={handleImportExcel}
+            />
+            <MotionButton
+              type="button"
+              variant="secondary"
+              className="!py-2.5"
+              onClick={() => importInputRef.current?.click()}
+            >
               <Upload className="h-4 w-4" />
               Nhập Excel
             </MotionButton>
@@ -154,18 +266,27 @@ const Students = () => {
       <Table>
         <TableHeader>
           <tr>
+            <TableHead className="w-24">QR</TableHead>
+            <TableHead>Mã HS</TableHead>
             <TableHead>Học sinh</TableHead>
             <TableHead>Lớp</TableHead>
             <TableHead>Ngày sinh</TableHead>
             <TableHead>Giới tính</TableHead>
             <TableHead>Liên hệ</TableHead>
             <TableHead>Phụ huynh</TableHead>
+            <TableHead>Trạng thái TK</TableHead>
             <TableHead className="text-right">Thao tác</TableHead>
           </tr>
         </TableHeader>
         <TableBody>
           {filteredStudents.map((student) => (
             <TableRow key={student.id}>
+              <TableCell>
+                <StudentQrThumb studentId={student.id} />
+              </TableCell>
+              <TableCell>
+                <span className="font-mono text-sm font-medium text-gray-800">{student.studentCode}</span>
+              </TableCell>
               <TableCell>
                 <div className="flex items-center gap-3">
                   <img src={student.avatar} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-gray-100" />
@@ -199,8 +320,57 @@ const Students = () => {
                   <p className="text-gray-500">{student.parentPhone}</p>
                 </div>
               </TableCell>
+              <TableCell>
+                {student.accountActive === false ? (
+                  <span className="inline-block rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800">
+                    Khóa
+                  </span>
+                ) : student.hasLoggedIn ? (
+                  <span className="inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
+                    Hoạt động
+                  </span>
+                ) : (
+                  <span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
+                    Chưa đăng nhập
+                  </span>
+                )}
+              </TableCell>
               <TableCell className="text-right">
-                <div className="flex items-center justify-end gap-1">
+                <div className="flex flex-wrap items-center justify-end gap-1">
+                  <Link
+                    to={`/students/${student.id}/card`}
+                    className="rounded-lg p-2 text-gray-600 hover:bg-indigo-50 hover:text-indigo-700"
+                    title="In thẻ HS"
+                  >
+                    <Printer className="h-4 w-4" />
+                  </Link>
+                  {isAdmin ? (
+                    <>
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.08 }}
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() => {
+                          setResetTarget(student);
+                          setNewPassword("");
+                        }}
+                        className="rounded-lg p-2 text-gray-600 hover:bg-violet-50 hover:text-violet-700"
+                        title="Đặt lại mật khẩu"
+                      >
+                        <KeyRound className="h-4 w-4" />
+                      </motion.button>
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.08 }}
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() => void toggleStudentActive(student)}
+                        className="rounded-lg px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100"
+                        title={student.accountActive === false ? "Mở khóa" : "Khóa TK"}
+                      >
+                        {student.accountActive === false ? "Mở khóa" : "Khóa"}
+                      </motion.button>
+                    </>
+                  ) : null}
                   <motion.button
                     type="button"
                     whileHover={{ scale: 1.08 }}
@@ -262,15 +432,20 @@ const Students = () => {
       >
         {viewingStudent && (
           <div className="flex flex-col gap-6">
-            <div className="flex items-center gap-4 border-b border-gray-200 pb-6">
+            <div className="flex flex-col gap-4 border-b border-gray-200 pb-6 sm:flex-row sm:items-center">
               <img
                 src={viewingStudent.avatar}
                 alt=""
-                className="h-20 w-20 rounded-full object-cover ring-2 ring-gray-100"
+                className="h-20 w-20 shrink-0 rounded-full object-cover ring-2 ring-gray-100"
               />
-              <div>
+              <div className="min-w-0 flex-1">
                 <h3 className="text-xl font-semibold text-gray-900">{viewingStudent.name}</h3>
                 <p className="text-gray-600">Lớp {viewingStudent.className}</p>
+                <p className="mt-1 font-mono text-sm text-gray-700">Mã HS: {viewingStudent.studentCode}</p>
+              </div>
+              <div className="flex shrink-0 flex-col items-center gap-1 rounded-xl border border-gray-100 bg-gray-50 p-3">
+                <StudentQrThumb studentId={viewingStudent.id} className="h-28 w-28 rounded-lg border border-white bg-white object-contain p-1 shadow-sm" />
+                <span className="text-xs text-gray-500">QR điểm danh</span>
               </div>
             </div>
 
@@ -307,7 +482,16 @@ const Students = () => {
               </div>
             </div>
 
-            <div className="flex justify-end gap-3 border-t border-gray-200 pt-4">
+            <div className="flex flex-wrap justify-end gap-3 border-t border-gray-200 pt-4">
+              <Link
+                to={`/students/${viewingStudent.id}/card`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center rounded-xl border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              >
+                <Printer className="mr-2 h-4 w-4" />
+                In thẻ
+              </Link>
               <MotionButton type="button" variant="secondary" onClick={() => setViewingStudent(null)}>
                 Đóng
               </MotionButton>
@@ -324,6 +508,48 @@ const Students = () => {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        isOpen={resetTarget !== null}
+        onClose={() => {
+          setResetTarget(null);
+          setNewPassword("");
+        }}
+        title="Đặt lại mật khẩu học sinh"
+      >
+        {resetTarget ? (
+          <div className="space-y-4">
+            <p className="text-sm text-gray-600">
+              Học sinh: <strong>{resetTarget.name}</strong> ({resetTarget.studentCode})
+            </p>
+            <label className="block text-sm font-medium text-gray-700">
+              Mật khẩu mới (tối thiểu 8 ký tự)
+              <input
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-gray-200 px-3 py-2 outline-none focus:ring-2 focus:ring-primary/25"
+                autoComplete="new-password"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <MotionButton
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setResetTarget(null);
+                  setNewPassword("");
+                }}
+              >
+                Hủy
+              </MotionButton>
+              <MotionButton type="button" variant="primary" onClick={() => void submitResetPassword()}>
+                Lưu
+              </MotionButton>
+            </div>
+          </div>
+        ) : null}
       </Modal>
     </div>
   );

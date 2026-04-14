@@ -3,13 +3,19 @@ require('../load-env');
 const { PrismaClient } = require('@prisma/client');
 const { hashPassword } = require('../src/utils/password');
 const { timesForPeriod, computeAverage } = require('../src/utils/schoolMappers');
+const { generateUniqueStudentCode, generateUniqueTeacherCode } = require('../src/utils/codes');
 
 const prisma = new PrismaClient();
 
 async function main() {
-  const adminHash = hashPassword('admin123');
-  const teacherHash = hashPassword('teacher123');
-  const studentHash = hashPassword('student123');
+  const adminHash = await hashPassword('admin123');
+  const teacherHash = await hashPassword('teacher123');
+  const studentHash = await hashPassword('student123');
+  const demoStudentEmail = 'student@school.edu.vn';
+  const legacyDemoStudentEmail = 'student.@school.edu.vn';
+  const demoStudentCode = 'HS26SEED0001';
+  const seedIntakeYear = 2026;
+  const seedMajorCode = 'CNTT';
 
   const roleAdmin = await prisma.role.upsert({
     where: { name: 'ADMIN' },
@@ -87,6 +93,7 @@ async function main() {
       update: { password: teacherHash, roleId: roleTeacher.id },
       create: { email: t.email, password: teacherHash, roleId: roleTeacher.id },
     });
+    const teacherCode = await generateUniqueTeacherCode(prisma);
     const teacher = await prisma.teacher.upsert({
       where: { userId: user.id },
       update: {
@@ -99,6 +106,7 @@ async function main() {
         qualifications: t.qualifications,
       },
       create: {
+        teacherCode,
         userId: user.id,
         name: t.name,
         email: t.email,
@@ -196,7 +204,7 @@ async function main() {
   const studentDefs = [
     // 10A1 (GVCN: Nguyễn Văn An)
     {
-      email: 'student@school.edu.vn',
+      email: demoStudentEmail,
       name: 'Nguyễn Minh Tuấn',
       className: '10A1',
       gender: 'MALE',
@@ -324,11 +332,22 @@ async function main() {
 
   for (const s of studentDefs) {
     const cls = await prisma.class.findFirst({ where: { name: s.className } });
+    const loginEmail = s.email === legacyDemoStudentEmail ? demoStudentEmail : s.email;
     const user = await prisma.user.upsert({
-      where: { email: s.email },
+      where: { email: loginEmail },
       update: { password: studentHash, roleId: roleStudent.id },
-      create: { email: s.email, password: studentHash, roleId: roleStudent.id },
+      create: { email: loginEmail, password: studentHash, roleId: roleStudent.id },
     });
+    // Backward-compat: migrate old typo demo account (student.@school.edu.vn) to canonical account.
+    if (loginEmail === demoStudentEmail) {
+      await prisma.user.deleteMany({
+        where: { email: legacyDemoStudentEmail },
+      });
+    }
+    const isDemo = loginEmail === demoStudentEmail;
+    const studentCode = isDemo
+      ? demoStudentCode
+      : await generateUniqueStudentCode(prisma, { intakeYear: seedIntakeYear, majorCode: seedMajorCode });
     await prisma.student.upsert({
       where: { userId: user.id },
       update: {
@@ -340,8 +359,14 @@ async function main() {
         parentName: s.parentName,
         parentPhone: s.parentPhone,
         classId: cls?.id ?? null,
+        ...(isDemo
+          ? { studentCode: demoStudentCode, intakeYear: seedIntakeYear, majorCode: 'SEED' }
+          : { intakeYear: seedIntakeYear, majorCode: seedMajorCode }),
       },
       create: {
+        studentCode,
+        intakeYear: seedIntakeYear,
+        majorCode: isDemo ? 'SEED' : seedMajorCode,
         userId: user.id,
         name: s.name,
         dob: s.dob,
@@ -353,10 +378,19 @@ async function main() {
         classId: cls?.id ?? null,
       },
     });
+    if (isDemo) {
+      await prisma.studentCounter.upsert({
+        where: {
+          intakeYear_majorCode: { intakeYear: seedIntakeYear, majorCode: 'SEED' },
+        },
+        create: { intakeYear: seedIntakeYear, majorCode: 'SEED', seq: 1 },
+        update: {},
+      });
+    }
   }
 
   const stu1 = await prisma.student.findFirst({
-    where: { user: { email: 'student@school.edu.vn' } },
+    where: { user: { email: demoStudentEmail } },
   });
   const stu2 = await prisma.student.findFirst({
     where: { user: { email: 'tranthibinh@student.edu.vn' } },

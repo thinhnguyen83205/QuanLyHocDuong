@@ -14,6 +14,7 @@ export interface SidebarNavItem {
 export interface SidebarProps {
   items: SidebarNavItem[];
   currentUser: { name: string; role: string; avatar: string };
+  profilePath?: string;
   onLogout: () => void;
   mobileOpen: boolean;
   onMobileClose: () => void;
@@ -45,7 +46,7 @@ function roleLabel(role: string) {
   }
 }
 
-export function Sidebar({ items, currentUser, onLogout, mobileOpen, onMobileClose }: SidebarProps) {
+export function Sidebar({ items, currentUser, profilePath, onLogout, mobileOpen, onMobileClose }: SidebarProps) {
   const location = useLocation();
 
   const aside = (
@@ -94,13 +95,27 @@ export function Sidebar({ items, currentUser, onLogout, mobileOpen, onMobileClos
 
       <div className="border-t border-gray-200 p-6">
         <div className="mb-4 flex items-center gap-3">
-          <img src={currentUser.avatar} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-gray-100" />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium text-gray-900">{currentUser.name}</p>
-            <span className={cn("mt-0.5 inline-block rounded-full px-2 py-0.5 text-xs", roleBadgeClass(currentUser.role))}>
-              {roleLabel(currentUser.role)}
-            </span>
-          </div>
+          {profilePath ? (
+            <Link to={profilePath} onClick={onMobileClose} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl p-1 hover:bg-gray-50">
+              <img src={currentUser.avatar} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-gray-100" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium text-gray-900">{currentUser.name}</p>
+                <span className={cn("mt-0.5 inline-block rounded-full px-2 py-0.5 text-xs", roleBadgeClass(currentUser.role))}>
+                  {roleLabel(currentUser.role)}
+                </span>
+              </div>
+            </Link>
+          ) : (
+            <>
+              <img src={currentUser.avatar} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-gray-100" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium text-gray-900">{currentUser.name}</p>
+                <span className={cn("mt-0.5 inline-block rounded-full px-2 py-0.5 text-xs", roleBadgeClass(currentUser.role))}>
+                  {roleLabel(currentUser.role)}
+                </span>
+              </div>
+            </>
+          )}
         </div>
         <motion.button
           type="button"

@@ -1,6 +1,7 @@
 import { motion } from "framer-motion";
 import { Menu } from "lucide-react";
 import { MotionButton } from "./MotionButton";
+import { NotificationBell } from "./NotificationBell";
 import type { SidebarNavItem } from "./Sidebar";
 
 export interface HeaderProps {
@@ -34,13 +35,16 @@ export function Header({ title, onMenuClick }: HeaderProps) {
           {title}
         </motion.h1>
       </div>
-      <div className="hidden text-sm text-gray-600 sm:block">
-        {new Date().toLocaleDateString("vi-VN", {
-          weekday: "long",
-          year: "numeric",
-          month: "long",
-          day: "numeric",
-        })}
+      <div className="flex items-center gap-2 sm:gap-4">
+        <NotificationBell />
+        <div className="hidden text-sm text-gray-600 sm:block">
+          {new Date().toLocaleDateString("vi-VN", {
+            weekday: "long",
+            year: "numeric",
+            month: "long",
+            day: "numeric",
+          })}
+        </div>
       </div>
     </header>
   );
@@ -49,6 +53,15 @@ export function Header({ title, onMenuClick }: HeaderProps) {
 export function headerTitleFromNav(pathname: string, items: SidebarNavItem[]): string {
   if (pathname.startsWith("/classes/") && pathname !== "/classes") {
     return "Chi tiết lớp & điểm danh";
+  }
+  if (pathname === "/attendance/scan") {
+    return "Quét QR điểm danh";
+  }
+  if (/^\/students\/\d+\/card$/.test(pathname)) {
+    return "In thẻ học sinh";
+  }
+  if (pathname === "/student/profile") {
+    return "Hồ sơ học sinh";
   }
   return items.find((item) => item.path === pathname)?.label ?? "Hệ thống quản lý trường học";
 }

@@ -10,6 +10,7 @@ import { alertApiError } from "../../lib/httpError";
 
 interface Teacher {
   id: number;
+  teacherCode: string;
   name: string;
   email: string;
   phone: string;
@@ -53,9 +54,11 @@ const Teachers = () => {
   }, [teachers]);
 
   const filteredTeachers = teachers.filter((teacher) => {
+    const q = searchTerm.toLowerCase();
     const matchesSearch =
-      teacher.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      teacher.email.toLowerCase().includes(searchTerm.toLowerCase());
+      teacher.name.toLowerCase().includes(q) ||
+      teacher.email.toLowerCase().includes(q) ||
+      (teacher.teacherCode && teacher.teacherCode.toLowerCase().includes(q));
     const matchesSubject = selectedSubject === "all" || teacher.subject === selectedSubject;
     return matchesSearch && matchesSubject;
   });
@@ -155,6 +158,7 @@ const Teachers = () => {
 
               <div className="mb-4 text-center">
                 <h3 className="mb-1 text-xl font-semibold text-gray-900">{teacher.name}</h3>
+                <p className="mb-2 font-mono text-xs text-gray-500">Mã GV: {teacher.teacherCode}</p>
                 <span className="inline-block rounded-full bg-primary/10 px-3 py-1 text-sm font-medium text-primary">
                   {teacher.subject}
                 </span>
@@ -246,6 +250,7 @@ const Teachers = () => {
               <img src={viewingTeacher.avatar} alt="" className="h-20 w-20 rounded-full object-cover ring-2 ring-gray-100" />
               <div>
                 <h3 className="text-xl font-semibold text-gray-900">{viewingTeacher.name}</h3>
+                <p className="font-mono text-sm text-gray-600">Mã GV: {viewingTeacher.teacherCode}</p>
                 <p className="text-gray-600">Giáo viên môn {viewingTeacher.subject}</p>
               </div>
             </div>

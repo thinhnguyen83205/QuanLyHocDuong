@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import { motion } from "framer-motion";
-import { ArrowLeft, Calendar, GraduationCap, Users } from "lucide-react";
+import { ArrowLeft, Calendar, GraduationCap, Megaphone, Users } from "lucide-react";
+import axios from "axios";
 import { api } from "../../lib/api";
 import { unwrapData } from "../../lib/apiEnvelope";
 import { alertApiError } from "../../lib/httpError";
 import { Card } from "../components/Card";
+import { MotionButton } from "../components/MotionButton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/Table";
+import type { NotificationItem } from "../context/NotificationContext";
 
 function localDateString(d = new Date()) {
   const y = d.getFullYear();
@@ -36,6 +39,8 @@ interface AttendanceRow {
   studentId: number;
   studentName: string;
   status: "present" | "absent" | null;
+  markedByName?: string | null;
+  markedAt?: string | null;
 }
 
 interface AttendanceResponse {
@@ -58,16 +63,36 @@ const ClassDetail = () => {
   const [loading, setLoading] = useState(true);
   const [studentsError, setStudentsError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<number | null>(null);
+  const [userRole, setUserRole] = useState<string>(() => localStorage.getItem("userRole") || "");
+  const [demoLoginNoToken, setDemoLoginNoToken] = useState(false);
+  const [attendanceAuthError, setAttendanceAuthError] = useState<string | null>(null);
+  const [notifyTitle, setNotifyTitle] = useState("");
+  const [notifyBody, setNotifyBody] = useState("");
+  const [notifySending, setNotifySending] = useState(false);
+  const [classNotifications, setClassNotifications] = useState<NotificationItem[]>([]);
+  const isTeacher = userRole === "TEACHER";
+  const isAdmin = userRole === "ADMIN";
+
+  useEffect(() => {
+    setUserRole(localStorage.getItem("userRole") || "");
+    const logged = localStorage.getItem("isLoggedIn") === "true";
+    const token = !!localStorage.getItem("accessToken");
+    setDemoLoginNoToken(logged && !token);
+  }, []);
 
   const reloadAttendance = useCallback(async () => {
     if (!Number.isFinite(classId)) return;
     try {
+      setAttendanceAuthError(null);
       const { data } = await api.get<AttendanceResponse>("attendance", {
         params: { classId, date },
       });
       setAttendance(data);
-    } catch {
+    } catch (err) {
       setAttendance(null);
+      if (axios.isAxiosError(err) && err.response?.status === 401) {
+        setAttendanceAuthError("Điểm danh yêu cầu đăng nhập qua API (Bearer token). Hãy đăng xuất và đăng nhập lại khi backend đang chạy.");
+      }
     }
   }, [classId, date]);
 
@@ -110,9 +135,19 @@ const ClassDetail = () => {
         const { data } = await api.get<AttendanceResponse>("attendance", {
           params: { classId, date },
         });
-        if (!cancelled) setAttendance(data);
-      } catch {
-        if (!cancelled) setAttendance(null);
+        if (!cancelled) {
+          setAttendanceAuthError(null);
+          setAttendance(data);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setAttendance(null);
+          if (axios.isAxiosError(err) && err.response?.status === 401) {
+            setAttendanceAuthError(
+              "Điểm danh yêu cầu đăng nhập qua API (Bearer token). Hãy đăng xuất và đăng nhập lại khi backend đang chạy."
+            );
+          }
+        }
       }
     })();
     return () => {
@@ -120,18 +155,66 @@ const ClassDetail = () => {
     };
   }, [classId, date]);
 
+  useEffect(() => {
+    if ((!isTeacher && !isAdmin) || !Number.isFinite(classId) || demoLoginNoToken) return;
+    let cancelled = false;
+    api
+      .get<NotificationItem[]>("notifications", { params: { classId } })
+      .then(({ data }) => {
+        if (!cancelled && Array.isArray(data)) setClassNotifications(data);
+      })
+      .catch(() => {
+        if (!cancelled) setClassNotifications([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [classId, isTeacher, isAdmin, demoLoginNoToken]);
+
+  const sendClassNotification = async () => {
+    if (!Number.isFinite(classId) || !notifyTitle.trim() || !notifyBody.trim()) return;
+    setNotifySending(true);
+    try {
+      await api.post("notifications", {
+        classId,
+        title: notifyTitle.trim(),
+        message: notifyBody.trim(),
+      });
+      setNotifyTitle("");
+      setNotifyBody("");
+      const { data } = await api.get<NotificationItem[]>("notifications", { params: { classId } });
+      setClassNotifications(Array.isArray(data) ? data : []);
+    } catch (err) {
+      alertApiError(err, "Không gửi được thông báo — kiểm tra quyền GV / token.", "Gửi thông báo");
+    } finally {
+      setNotifySending(false);
+    }
+  };
+
   const rows = useMemo(() => {
     const students = classPayload?.students;
     if (!students?.length) return [];
-    const statusById = new Map<number, AttendanceRow["status"]>();
+    const metaById = new Map<
+      number,
+      { status: AttendanceRow["status"]; markedByName?: string | null; markedAt?: string | null }
+    >();
     for (const r of attendance?.rows ?? []) {
-      statusById.set(r.studentId, r.status);
+      metaById.set(r.studentId, {
+        status: r.status,
+        markedByName: r.markedByName,
+        markedAt: r.markedAt,
+      });
     }
-    return students.map((s) => ({
-      studentId: s.id,
-      studentName: s.name,
-      status: statusById.get(s.id) ?? null,
-    }));
+    return students.map((s) => {
+      const m = metaById.get(s.id);
+      return {
+        studentId: s.id,
+        studentName: s.name,
+        status: m?.status ?? null,
+        markedByName: m?.markedByName ?? null,
+        markedAt: m?.markedAt ?? null,
+      };
+    });
   }, [classPayload, attendance]);
 
   const { present, absent, unmarked } = useMemo(() => {
@@ -216,6 +299,31 @@ const ClassDetail = () => {
         </Card>
       ) : null}
 
+      {attendanceAuthError ? (
+        <Card hover={false} className="border-red-200 bg-red-50">
+          <p className="text-sm text-red-800">{attendanceAuthError}</p>
+        </Card>
+      ) : null}
+
+      {demoLoginNoToken ? (
+        <Card hover={false} className="border-amber-200 bg-amber-50">
+          <p className="text-sm text-amber-900">
+            Bạn đang dùng đăng nhập demo offline — không có token API. Đăng xuất và đăng nhập lại khi backend chạy để
+            xem / điểm danh.
+          </p>
+        </Card>
+      ) : null}
+
+      {isAdmin ? (
+        <Card hover={false} className="border-sky-200 bg-sky-50">
+          <p className="text-sm font-medium text-sky-900">Tài khoản quản trị (ADMIN)</p>
+          <p className="mt-1 text-sm text-sky-800">
+            Bạn có thể xem điểm danh và thống kê. Chỉ <strong>giáo viên (TEACHER)</strong> mới được ghi nhận có mặt / vắng
+            — thao tác này bị khóa phía server.
+          </p>
+        </Card>
+      ) : null}
+
       {meta ? (
         <Card hover={false} className="flex flex-wrap items-center gap-4 border-primary/15 bg-primary/[0.04]">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primary/15">
@@ -253,31 +361,88 @@ const ClassDetail = () => {
         </Card>
       </div>
 
+      {(isTeacher || isAdmin) && !demoLoginNoToken ? (
+        <Card hover={false} className="space-y-4 border-indigo-100 bg-indigo-50/40">
+          <div className="flex items-center gap-2 text-indigo-900">
+            <Megaphone className="h-5 w-5 shrink-0" />
+            <h2 className="text-lg font-semibold">Gửi thông báo tới cả lớp</h2>
+          </div>
+          <p className="text-sm text-gray-600">
+            Học sinh trong lớp nhận ngay qua Socket.IO (room theo lớp). Tiêu đề và nội dung bắt buộc.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-sm text-gray-700 sm:col-span-2">
+              Tiêu đề
+              <input
+                type="text"
+                value={notifyTitle}
+                onChange={(e) => setNotifyTitle(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-gray-200 bg-white px-3 py-2 outline-none focus:ring-2 focus:ring-primary/25"
+                placeholder="Ví dụ: Họp phụ huynh"
+              />
+            </label>
+            <label className="block text-sm text-gray-700 sm:col-span-2">
+              Nội dung
+              <textarea
+                value={notifyBody}
+                onChange={(e) => setNotifyBody(e.target.value)}
+                rows={3}
+                className="mt-1 w-full resize-y rounded-xl border border-gray-200 bg-white px-3 py-2 outline-none focus:ring-2 focus:ring-primary/25"
+                placeholder="Nội dung chi tiết…"
+              />
+            </label>
+          </div>
+          <MotionButton
+            type="button"
+            variant="primary"
+            disabled={notifySending || !notifyTitle.trim() || !notifyBody.trim()}
+            onClick={() => void sendClassNotification()}
+          >
+            {notifySending ? "Đang gửi…" : "Gửi thông báo"}
+          </MotionButton>
+          {classNotifications.length > 0 ? (
+            <div className="border-t border-indigo-100 pt-4">
+              <p className="mb-2 text-xs font-medium uppercase tracking-wide text-gray-500">Đã gửi gần đây</p>
+              <ul className="max-h-40 space-y-2 overflow-y-auto text-sm">
+                {classNotifications.slice(0, 8).map((n) => (
+                  <li key={n.id} className="rounded-lg bg-white/80 px-3 py-2 text-gray-800 shadow-sm">
+                    <span className="font-medium">{n.title}</span>
+                    <span className="text-gray-500"> — {new Date(n.createdAt).toLocaleString("vi-VN")}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </Card>
+      ) : null}
+
       <Table>
         <TableHeader>
           <tr>
             <TableHead>#</TableHead>
             <TableHead>Học sinh</TableHead>
             <TableHead>Trạng thái</TableHead>
+            <TableHead>Ghi nhận bởi</TableHead>
+            <TableHead>Thời gian</TableHead>
             <TableHead className="text-right">Thao tác</TableHead>
           </tr>
         </TableHeader>
         <TableBody>
           {loading ? (
             <TableRow>
-              <TableCell colSpan={4} className="py-10 text-center text-gray-500">
+              <TableCell colSpan={6} className="py-10 text-center text-gray-500">
                 Đang tải…
               </TableCell>
             </TableRow>
           ) : studentsError ? (
             <TableRow>
-              <TableCell colSpan={4} className="py-10 text-center text-red-600">
+              <TableCell colSpan={6} className="py-10 text-center text-red-600">
                 {studentsError}
               </TableCell>
             </TableRow>
           ) : rows.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={4} className="py-10 text-center text-gray-500">
+              <TableCell colSpan={6} className="py-10 text-center text-gray-500">
                 Lớp chưa có học sinh.
               </TableCell>
             </TableRow>
@@ -301,29 +466,46 @@ const ClassDetail = () => {
                     </span>
                   )}
                 </TableCell>
+                <TableCell className="max-w-[160px] truncate text-sm text-gray-700" title={row.markedByName || undefined}>
+                  {row.markedByName || "—"}
+                </TableCell>
+                <TableCell className="whitespace-nowrap text-sm text-gray-600">
+                  {row.markedAt
+                    ? new Date(row.markedAt).toLocaleString("vi-VN", {
+                        dateStyle: "short",
+                        timeStyle: "short",
+                      })
+                    : "—"}
+                </TableCell>
                 <TableCell className="text-right">
-                  <div className="flex justify-end gap-2">
-                    <motion.button
-                      type="button"
-                      disabled={savingId === row.studentId}
-                      whileHover={{ scale: 1.03 }}
-                      whileTap={{ scale: 0.97 }}
-                      onClick={() => setStatus(row.studentId, "present")}
-                      className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      Có mặt
-                    </motion.button>
-                    <motion.button
-                      type="button"
-                      disabled={savingId === row.studentId}
-                      whileHover={{ scale: 1.03 }}
-                      whileTap={{ scale: 0.97 }}
-                      onClick={() => setStatus(row.studentId, "absent")}
-                      className="rounded-xl bg-red-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-red-700 disabled:opacity-50"
-                    >
-                      Vắng
-                    </motion.button>
-                  </div>
+                  {isTeacher ? (
+                    <div className="flex justify-end gap-2">
+                      <motion.button
+                        type="button"
+                        disabled={savingId === row.studentId}
+                        whileHover={{ scale: 1.03 }}
+                        whileTap={{ scale: 0.97 }}
+                        onClick={() => setStatus(row.studentId, "present")}
+                        className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        Có mặt
+                      </motion.button>
+                      <motion.button
+                        type="button"
+                        disabled={savingId === row.studentId}
+                        whileHover={{ scale: 1.03 }}
+                        whileTap={{ scale: 0.97 }}
+                        onClick={() => setStatus(row.studentId, "absent")}
+                        className="rounded-xl bg-red-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-red-700 disabled:opacity-50"
+                      >
+                        Vắng
+                      </motion.button>
+                    </div>
+                  ) : (
+                    <span className="text-xs text-gray-400">
+                      {isAdmin ? "Chỉ GV điểm danh" : "Không có quyền điểm danh"}
+                    </span>
+                  )}
                 </TableCell>
               </TableRow>
             ))

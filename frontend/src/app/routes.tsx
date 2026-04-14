@@ -3,12 +3,15 @@ import Layout from "./components/Layout";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import Students from "./pages/Students";
+import StudentCard from "./pages/StudentCard";
 import Teachers from "./pages/Teachers";
 import Classes from "./pages/Classes";
 import ClassDetail from "./pages/ClassDetail";
 import Subjects from "./pages/Subjects";
 import Schedule from "./pages/Schedule";
 import Grades from "./pages/Grades";
+import AttendanceScan from "./pages/AttendanceScan";
+import StudentProfile from "./pages/StudentProfile";
 import NotFound from "./pages/NotFound";
 
 export const router = createBrowserRouter([
@@ -21,6 +24,7 @@ export const router = createBrowserRouter([
     Component: Layout,
     children: [
       { index: true, Component: Dashboard },
+      { path: "students/:id/card", Component: StudentCard },
       { path: "students", Component: Students },
       { path: "teachers", Component: Teachers },
       { path: "classes/:id", Component: ClassDetail },
@@ -28,6 +32,8 @@ export const router = createBrowserRouter([
       { path: "subjects", Component: Subjects },
       { path: "schedule", Component: Schedule },
       { path: "grades", Component: Grades },
+      { path: "attendance/scan", Component: AttendanceScan },
+      { path: "student/profile", Component: StudentProfile },
       { path: "*", Component: NotFound },
     ],
   },

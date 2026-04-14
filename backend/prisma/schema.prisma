@@ -67,19 +67,44 @@ model User {
   id        Int      @id @default(autoincrement())
   email     String   @unique
   password  String
+  /// bcrypt (hoặc hash SHA-256 cũ — sẽ nâng cấp khi đăng nhập thành công)
+  lastLoginAt DateTime?
+  /// false = khóa đăng nhập (chỉ admin bật lại)
+  isActive    Boolean  @default(true)
   roleId    Int
   role      Role     @relation(fields: [roleId], references: [id], onDelete: Restrict)
   /// Hồ sơ học sinh (tối đa một), khi user là học sinh
   student   Student?
   /// Hồ sơ giáo viên (tối đa một), khi user là giáo viên
   teacher   Teacher?
+  /// Các bản ghi điểm danh do user này ghi (chủ yếu TEACHER)
+  markedAttendances Attendance[] @relation("AttendanceMarkedBy")
+  sentClassNotifications ClassNotification[] @relation("ClassNotificationSender")
+  notificationReads    NotificationRead[]
 
   @@index([roleId])
+  @@index([isActive])
+}
+
+/// Bộ đếm thứ tự mã học sinh theo (năm nhập học + mã ngành). Cập nhật atomic (INSERT…ON CONFLICT).
+model StudentCounter {
+  intakeYear Int
+  majorCode  String @db.VarChar(4)
+  /// Số thứ tự đã gán cho mã gần nhất (0001…9999)
+  seq        Int
+
+  @@id([intakeYear, majorCode])
 }
 
 /// Học sinh — 1—1 User; n—1 Class (optional)
 model Student {
   id           Int      @id @default(autoincrement())
+  /// Mã định danh in trên QR điểm danh (duy nhất): HS + YY + MAJOR(4) + 4 số
+  studentCode  String   @unique
+  /// Năm nhập học (đầy đủ, ví dụ 2026) — dùng cho YY trong studentCode
+  intakeYear   Int?
+  /// Mã ngành 4 chữ in hoa (VD: CNTT)
+  majorCode    String?  @db.VarChar(4)
   userId       Int      @unique
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   name         String
@@ -95,11 +120,14 @@ model Student {
   attendances  Attendance[]
 
   @@index([classId])
+  @@index([intakeYear, majorCode])
 }
 
 /// Giáo viên — 1—1 User; 1—n Class (chủ nhiệm); 1—n Subject; tham gia Schedule
 model Teacher {
   id               Int        @id @default(autoincrement())
+  /// Mã giáo viên (duy nhất)
+  teacherCode      String     @unique
   userId           Int        @unique
   user             User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   name             String
@@ -125,8 +153,9 @@ model Class {
   capacity  Int        @default(40)
   teacherId Int?
   teacher   Teacher?   @relation("HomeroomTeacher", fields: [teacherId], references: [id], onDelete: Restrict)
-  students  Student[]
-  schedules Schedule[]
+  students      Student[]
+  schedules     Schedule[]
+  notifications ClassNotification[]
 
   @@index([teacherId])
   @@index([grade])
@@ -194,15 +223,46 @@ model Score {
 
 /// Điểm danh: một bản ghi / (học sinh, ngày)
 model Attendance {
-  id        Int              @id @default(autoincrement())
-  studentId Int
-  student   Student          @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  date      DateTime         @db.Date
-  status    AttendanceStatus
+  id             Int              @id @default(autoincrement())
+  studentId      Int
+  student        Student          @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  date           DateTime         @db.Date
+  status         AttendanceStatus
+  markedByUserId Int?
+  markedBy       User?            @relation("AttendanceMarkedBy", fields: [markedByUserId], references: [id], onDelete: SetNull)
+  markedAt       DateTime?
 
   @@unique([studentId, date])
   @@index([date])
   @@index([studentId, date])
+  @@index([markedByUserId])
+}
+
+/// Thông báo theo lớp — broadcast realtime tới room `class:{classId}`
+model ClassNotification {
+  id           Int      @id @default(autoincrement())
+  classId      Int
+  class        Class    @relation(fields: [classId], references: [id], onDelete: Cascade)
+  title        String
+  message      String
+  senderUserId Int
+  sender       User     @relation("ClassNotificationSender", fields: [senderUserId], references: [id], onDelete: Restrict)
+  createdAt    DateTime @default(now())
+  reads        NotificationRead[]
+
+  @@index([classId, createdAt])
+}
+
+model NotificationRead {
+  id             Int               @id @default(autoincrement())
+  notificationId Int
+  notification   ClassNotification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  userId         Int
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  readAt         DateTime          @default(now())
+
+  @@unique([notificationId, userId])
+  @@index([userId])
 }
 
 // -----------------------------------------------------------------------------

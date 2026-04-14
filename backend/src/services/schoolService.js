@@ -1,5 +1,6 @@
 const prisma = require('../lib/prisma');
 const { hashPassword } = require('../utils/password');
+const { generateUniqueTeacherCode } = require('../utils/codes');
 const {
   genderToVi,
   viToGender,
@@ -15,6 +16,7 @@ const DEFAULT_TEACHER_PASSWORD = 'teacher123';
 function formatTeacher(t) {
   return {
     id: t.id,
+    teacherCode: t.teacherCode,
     name: t.name,
     email: t.email,
     phone: t.phone || '',
@@ -55,9 +57,10 @@ async function createTeacher(body) {
   if (!role) throw Object.assign(new Error('Role TEACHER missing — run seed'), { status: 500 });
 
   const email = String(body.email || '').trim().toLowerCase();
-  const pwd = hashPassword(body.password || DEFAULT_TEACHER_PASSWORD);
+  const pwd = await hashPassword(body.password || DEFAULT_TEACHER_PASSWORD);
 
   const teacher = await prisma.$transaction(async (tx) => {
+    const teacherCode = await generateUniqueTeacherCode(tx);
     const user = await tx.user.create({
       data: {
         email,
@@ -67,6 +70,7 @@ async function createTeacher(body) {
     });
     const t = await tx.teacher.create({
       data: {
+        teacherCode,
         userId: user.id,
         name: String(body.name || '').trim(),
         email,
@@ -240,6 +244,42 @@ async function listSchedule(filters = {}) {
   }));
 }
 
+function formatTimeHHMM(value) {
+  const d = new Date(value);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+async function listStudentTimetable(userId) {
+  const student = await prisma.student.findUnique({
+    where: { userId: Number(userId) },
+    select: { classId: true },
+  });
+  if (!student) {
+    throw Object.assign(new Error('Không tìm thấy hồ sơ học sinh'), { status: 404 });
+  }
+  if (!student.classId) {
+    return [];
+  }
+
+  const rows = await prisma.schedule.findMany({
+    where: { classId: student.classId },
+    include: { subject: true, teacher: true, class: true },
+    orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }],
+  });
+
+  return rows.map((r) => ({
+    id: r.id,
+    subject: r.subject.name,
+    teacher: r.teacher.name,
+    classroom: r.room || r.class.room || '',
+    dayOfWeek: DAY_ENUM_TO_NUM[r.dayOfWeek],
+    startTime: formatTimeHHMM(r.startTime),
+    endTime: formatTimeHHMM(r.endTime),
+  }));
+}
+
 async function createSchedule(body) {
   const cls = await prisma.class.findFirst({ where: { name: body.className } });
   const subject = await prisma.subject.findFirst({ where: { name: body.subjectName } });
@@ -349,6 +389,7 @@ module.exports = {
   updateSubject,
   deleteSubject,
   listSchedule,
+  listStudentTimetable,
   createSchedule,
   listGrades,
   upsertScore,

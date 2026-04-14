@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import { Calendar, Plus } from "lucide-react";
+import axios from "axios";
 import { api } from "../../lib/api";
 import { alertApiError } from "../../lib/httpError";
 import Modal from "../components/Modal";
@@ -17,6 +18,16 @@ interface ScheduleItem {
   room: string;
 }
 
+interface StudentTimetableItem {
+  id: number;
+  subject: string;
+  teacher: string;
+  classroom: string;
+  dayOfWeek: number;
+  startTime: string;
+  endTime: string;
+}
+
 const periods = [
   { number: 1, time: "07:30 - 08:15" },
   { number: 2, time: "08:20 - 09:05" },
@@ -26,6 +37,7 @@ const periods = [
 ];
 
 const Schedule = () => {
+  const [userRole, setUserRole] = useState<string>(() => (localStorage.getItem("userRole") || "").toUpperCase());
   const [classNames, setClassNames] = useState<string[]>([]);
   const [teacherNames, setTeacherNames] = useState<string[]>([]);
   const [subjectNames, setSubjectNames] = useState<string[]>([]);
@@ -34,6 +46,8 @@ const Schedule = () => {
   const [viewMode, setViewMode] = useState<"class" | "teacher">("class");
   const [selectedTeacher, setSelectedTeacher] = useState("");
   const [scheduleData, setScheduleData] = useState<ScheduleItem[]>([]);
+  const [studentRows, setStudentRows] = useState<StudentTimetableItem[]>([]);
+  const [studentError, setStudentError] = useState("");
   const [loading, setLoading] = useState(true);
   const [addOpen, setAddOpen] = useState(false);
   const [addForm, setAddForm] = useState({
@@ -45,7 +59,19 @@ const Schedule = () => {
     room: "",
   });
 
+  const isStudent = userRole === "STUDENT";
+
+  useEffect(() => {
+    setUserRole((localStorage.getItem("userRole") || "").toUpperCase());
+  }, []);
+
+  const dayLabel = (day: number) => {
+    if (day === 7) return "Chủ nhật";
+    return `Thứ ${day + 1}`;
+  };
+
   const loadMeta = useCallback(async () => {
+    if (isStudent) return;
     try {
       const [cRes, tRes, sRes] = await Promise.all([
         api.get<string[]>("meta/class-names"),
@@ -71,15 +97,26 @@ const Schedule = () => {
       setTeacherNames([]);
       setSubjectNames([]);
     }
-  }, []);
+  }, [isStudent]);
 
   useEffect(() => {
-    loadMeta();
+    if (!isStudent) {
+      loadMeta();
+    }
   }, [loadMeta]);
 
   const fetchSchedule = useCallback(async () => {
     setLoading(true);
+    setStudentError("");
     try {
+      if (isStudent) {
+        const { data } = await api.get<StudentTimetableItem[]>("timetable/student");
+        const rows = Array.isArray(data) ? data : [];
+        rows.sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime));
+        setStudentRows(rows);
+        setScheduleData([]);
+        return;
+      }
       if (viewMode === "class") {
         if (!selectedClass) {
           setScheduleData([]);
@@ -99,12 +136,17 @@ const Schedule = () => {
         });
         setScheduleData(Array.isArray(data) ? data : []);
       }
-    } catch {
+    } catch (err) {
+      if (isStudent && axios.isAxiosError(err)) {
+        const msg = (err.response?.data as { error?: string } | undefined)?.error;
+        setStudentError(msg || "Không tải được thời khóa biểu. Vui lòng đăng nhập lại.");
+      }
       setScheduleData([]);
+      setStudentRows([]);
     } finally {
       setLoading(false);
     }
-  }, [viewMode, selectedClass, selectedTeacher]);
+  }, [isStudent, viewMode, selectedClass, selectedTeacher]);
 
   useEffect(() => {
     fetchSchedule();
@@ -166,79 +208,113 @@ const Schedule = () => {
           <h2 className="text-2xl font-bold tracking-tight text-gray-900">Thời khóa biểu</h2>
           <p className="mt-1 text-gray-600">Dữ liệu từ cơ sở dữ liệu — {loading ? "Đang tải…" : "Đã đồng bộ"}</p>
         </div>
-        <MotionButton type="button" variant="primary" onClick={() => setAddOpen(true)}>
-          <Plus className="h-5 w-5" />
-          Thêm tiết học
-        </MotionButton>
+        {!isStudent ? (
+          <MotionButton type="button" variant="primary" onClick={() => setAddOpen(true)}>
+            <Plus className="h-5 w-5" />
+            Thêm tiết học
+          </MotionButton>
+        ) : null}
       </div>
 
-      <Card hover={false}>
+      {!isStudent ? (
+        <Card hover={false}>
+          <div className="flex flex-col flex-wrap items-start gap-6 md:flex-row md:items-center">
+            <div className="flex items-center gap-2">
+              <Calendar className="h-5 w-5 text-gray-400" />
+              <span className="text-sm text-gray-600">Xem theo:</span>
+            </div>
+            <div className="flex gap-2">
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                onClick={() => setViewMode("class")}
+                className={`rounded-xl px-4 py-2 text-sm font-medium transition-colors ${
+                  viewMode === "class" ? "bg-primary/10 text-primary" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                }`}
+              >
+                Lớp học
+              </motion.button>
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                onClick={() => setViewMode("teacher")}
+                className={`rounded-xl px-4 py-2 text-sm font-medium transition-colors ${
+                  viewMode === "teacher" ? "bg-primary/10 text-primary" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                }`}
+              >
+                Giáo viên
+              </motion.button>
+            </div>
+            <div className="flex-1 min-w-[200px]" />
+            {viewMode === "class" ? (
+              <select
+                value={selectedClass}
+                onChange={(e) => setSelectedClass(e.target.value)}
+                className="rounded-xl border border-gray-200 px-4 py-2 outline-none focus:ring-2 focus:ring-primary/25"
+              >
+                {classNames.length === 0 ? (
+                  <option value="">Chưa có lớp</option>
+                ) : (
+                  classNames.map((cls) => (
+                    <option key={cls} value={cls}>
+                      Lớp {cls}
+                    </option>
+                  ))
+                )}
+              </select>
+            ) : (
+              <select
+                value={selectedTeacher}
+                onChange={(e) => setSelectedTeacher(e.target.value)}
+                className="rounded-xl border border-gray-200 px-4 py-2 outline-none focus:ring-2 focus:ring-primary/25"
+              >
+                {teacherNames.length === 0 ? (
+                  <option value="">Chưa có giáo viên</option>
+                ) : (
+                  teacherNames.map((teacher) => (
+                    <option key={teacher} value={teacher}>
+                      {teacher}
+                    </option>
+                  ))
+                )}
+              </select>
+            )}
+          </div>
+        </Card>
+      ) : (
         <div className="flex flex-col flex-wrap items-start gap-6 md:flex-row md:items-center">
-          <div className="flex items-center gap-2">
-            <Calendar className="h-5 w-5 text-gray-400" />
-            <span className="text-sm text-gray-600">Xem theo:</span>
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+            Bạn chỉ có quyền xem thời khóa biểu của lớp mình (read-only).
           </div>
-          <div className="flex gap-2">
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              onClick={() => setViewMode("class")}
-              className={`rounded-xl px-4 py-2 text-sm font-medium transition-colors ${
-                viewMode === "class" ? "bg-primary/10 text-primary" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-              }`}
-            >
-              Lớp học
-            </motion.button>
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              onClick={() => setViewMode("teacher")}
-              className={`rounded-xl px-4 py-2 text-sm font-medium transition-colors ${
-                viewMode === "teacher" ? "bg-primary/10 text-primary" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-              }`}
-            >
-              Giáo viên
-            </motion.button>
-          </div>
-          <div className="flex-1 min-w-[200px]" />
-          {viewMode === "class" ? (
-            <select
-              value={selectedClass}
-              onChange={(e) => setSelectedClass(e.target.value)}
-              className="rounded-xl border border-gray-200 px-4 py-2 outline-none focus:ring-2 focus:ring-primary/25"
-            >
-              {classNames.length === 0 ? (
-                <option value="">Chưa có lớp</option>
-              ) : (
-                classNames.map((cls) => (
-                  <option key={cls} value={cls}>
-                    Lớp {cls}
-                  </option>
-                ))
-              )}
-            </select>
-          ) : (
-            <select
-              value={selectedTeacher}
-              onChange={(e) => setSelectedTeacher(e.target.value)}
-              className="rounded-xl border border-gray-200 px-4 py-2 outline-none focus:ring-2 focus:ring-primary/25"
-            >
-              {teacherNames.length === 0 ? (
-                <option value="">Chưa có giáo viên</option>
-              ) : (
-                teacherNames.map((teacher) => (
-                  <option key={teacher} value={teacher}>
-                    {teacher}
-                  </option>
-                ))
-              )}
-            </select>
-          )}
         </div>
-      </Card>
+      )}
 
+      {isStudent ? (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {studentRows.map((item) => (
+            <Card key={item.id} hover={false}>
+              <div className="mb-2 text-sm text-gray-500">{dayLabel(item.dayOfWeek)}</div>
+              <div className="text-lg font-semibold text-gray-900">{item.subject}</div>
+              <div className="mt-1 text-sm text-gray-600">Giáo viên: {item.teacher}</div>
+              <div className="mt-1 text-sm text-gray-600">
+                Thời gian: {item.startTime} - {item.endTime}
+              </div>
+              <div className="mt-1 text-sm text-gray-600">Phòng: {item.classroom || "—"}</div>
+            </Card>
+          ))}
+          {!loading && studentRows.length === 0 ? (
+            <Card hover={false}>
+              <p className="text-sm text-gray-500">
+                {studentError || "Chưa có thời khóa biểu cho lớp của bạn."}
+              </p>
+            </Card>
+          ) : null}
+        </div>
+      ) : null}
+
+      {!isStudent ? (
       <Card hover={false} className="!p-0 overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[900px] border-collapse text-left">
@@ -289,7 +365,9 @@ const Schedule = () => {
           </table>
         </div>
       </Card>
+      ) : null}
 
+      {!isStudent ? (
       <div className="grid gap-6 md:grid-cols-3">
         <Card hover={false}>
           <p className="text-sm text-gray-600">Tiết đang hiển thị (theo bộ lọc)</p>
@@ -304,7 +382,9 @@ const Schedule = () => {
           <p className="mt-1 text-2xl font-bold text-gray-900">{subjectNames.length}</p>
         </Card>
       </div>
+      ) : null}
 
+      {!isStudent ? (
       <Modal isOpen={addOpen} onClose={() => setAddOpen(false)} title="Thêm tiết vào TKB" size="md">
         <div className="space-y-3">
           <div>
@@ -398,6 +478,7 @@ const Schedule = () => {
           </div>
         </div>
       </Modal>
+      ) : null}
     </div>
   );
 };

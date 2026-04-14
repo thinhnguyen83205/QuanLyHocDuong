@@ -7,6 +7,9 @@ const FALLBACK_CLASS_NAMES = ["10A1", "10A2", "10B1", "11B2", "12A3"];
 
 interface Student {
   id: number;
+  studentCode?: string;
+  intakeYear?: number;
+  majorCode?: string;
   name: string;
   dateOfBirth: string;
   gender: string;
@@ -25,6 +28,7 @@ interface StudentFormProps {
 }
 
 const StudentForm = ({ student, onSave, onCancel }: StudentFormProps) => {
+  const defaultYear = new Date().getFullYear();
   const [formData, setFormData] = useState({
     name: student?.name || "",
     dateOfBirth: student?.dateOfBirth || "",
@@ -35,6 +39,8 @@ const StudentForm = ({ student, onSave, onCancel }: StudentFormProps) => {
     className: student?.className || "10A1",
     parentName: student?.parentName || "",
     parentPhone: student?.parentPhone || "",
+    intakeYear: student?.intakeYear ?? defaultYear,
+    majorCode: (student?.majorCode || "CNTT").toUpperCase().slice(0, 4),
   });
 
   const [classNames, setClassNames] = useState<string[]>(FALLBACK_CLASS_NAMES);
@@ -61,6 +67,7 @@ const StudentForm = ({ student, onSave, onCancel }: StudentFormProps) => {
   }, []);
 
   useEffect(() => {
+    const y = new Date().getFullYear();
     setFormData({
       name: student?.name || "",
       dateOfBirth: student?.dateOfBirth || "",
@@ -71,6 +78,8 @@ const StudentForm = ({ student, onSave, onCancel }: StudentFormProps) => {
       className: student?.className || "10A1",
       parentName: student?.parentName || "",
       parentPhone: student?.parentPhone || "",
+      intakeYear: student?.intakeYear ?? y,
+      majorCode: (student?.majorCode || "CNTT").toUpperCase().slice(0, 4),
     });
   }, [student]);
 
@@ -80,15 +89,75 @@ const StudentForm = ({ student, onSave, onCancel }: StudentFormProps) => {
   };
 
   const handleChange = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+    const { name, value } = e.target;
+    if (name === "intakeYear") {
+      const n = parseInt(value, 10);
+      setFormData({ ...formData, intakeYear: Number.isFinite(n) ? n : formData.intakeYear });
+      return;
+    }
+    if (name === "majorCode") {
+      setFormData({ ...formData, majorCode: value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4) });
+      return;
+    }
     setFormData({
       ...formData,
-      [e.target.name]: e.target.value
+      [name]: value,
     });
   };
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <div className="grid grid-cols-2 gap-4">
+        {student?.studentCode ? (
+          <div className="col-span-2">
+            <label className="mb-2 block text-sm font-medium text-gray-700">Mã học sinh</label>
+            <input
+              type="text"
+              readOnly
+              value={student.studentCode}
+              className="w-full cursor-not-allowed rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 font-mono text-sm text-gray-800"
+            />
+          </div>
+        ) : null}
+        {!student ? (
+          <>
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-700">
+                Năm nhập học <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="number"
+                name="intakeYear"
+                min={1990}
+                max={2100}
+                value={formData.intakeYear}
+                onChange={handleChange}
+                className="w-full rounded-xl border border-gray-200 px-3 py-2 font-mono text-sm outline-none focus:ring-2 focus:ring-primary/25"
+                required
+              />
+              <p className="mt-1 text-xs text-gray-500">Dùng cho 2 số YY trong mã (VD: 2026 → 26).</p>
+            </div>
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-700">
+                Mã ngành (4 chữ) <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                name="majorCode"
+                inputMode="text"
+                autoCapitalize="characters"
+                maxLength={4}
+                value={formData.majorCode}
+                onChange={handleChange}
+                className="w-full rounded-xl border border-gray-200 px-3 py-2 font-mono text-sm uppercase outline-none focus:ring-2 focus:ring-primary/25"
+                placeholder="CNTT"
+                required
+                pattern="[A-Za-z]{4}"
+                title="Đúng 4 chữ cái A–Z"
+              />
+            </div>
+          </>
+        ) : null}
         <div className="col-span-2">
           <label className="block text-sm font-medium text-gray-700 mb-2">
             Họ và tên <span className="text-red-500">*</span>
