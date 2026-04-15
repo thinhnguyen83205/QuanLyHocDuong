@@ -9,8 +9,15 @@ const { normalizeStudentCode } = require('../utils/codes');
  * @param {{ student?: import('@prisma/client').Student & { user?: unknown }, teacher?: import('@prisma/client').Teacher }} [opts]
  */
 async function finalizeLogin(user, res, opts = {}) {
-  if (user.isActive === false) {
+  const dbUser = await prisma.user.findUnique({
+    where: { id: user.id },
+    select: { mustChangePassword: true, isActive: true, accountStatus: true },
+  });
+  if (dbUser?.isActive === false || dbUser?.accountStatus === 'BANNED') {
     return res.status(403).json({ error: 'Tài khoản đã bị khóa. Liên hệ quản trị.' });
+  }
+  if (dbUser?.accountStatus === 'DELETED') {
+    return res.status(403).json({ error: 'Tài khoản đã bị xóa.' });
   }
 
   let teacher = opts.teacher;
@@ -30,7 +37,11 @@ async function finalizeLogin(user, res, opts = {}) {
   });
 
   const roleName = user.role?.name || user.role;
-  const jwtExtra = student ? { studentCode: student.studentCode } : {};
+  const mustChangePassword = dbUser?.mustChangePassword === true;
+  const jwtExtra =
+    student
+      ? { studentCode: student.studentCode, mustChangePassword, accountStatus: dbUser?.accountStatus || 'ACTIVE' }
+      : { mustChangePassword, accountStatus: dbUser?.accountStatus || 'ACTIVE' };
 
   res.json({
     ok: true,
@@ -39,6 +50,7 @@ async function finalizeLogin(user, res, opts = {}) {
     role: roleName,
     name,
     studentCode: student?.studentCode ?? null,
+    mustChangePassword,
     token: signAuthToken({ id: user.id, email: user.email, role: roleName }, jwtExtra),
   });
 }
@@ -82,7 +94,7 @@ async function login(req, res) {
     }
 
     if (!email) {
-      return res.status(400).json({ error: 'Nhập email (quản trị / giáo viên) hoặc mã học sinh + mật khẩu' });
+      return res.status(400).json({ error: 'Nhập email (quản trị / giáo viên) hoặc mã HS + mật khẩu' });
     }
 
     const em = String(email).trim().toLowerCase();
@@ -116,4 +128,33 @@ async function login(req, res) {
   }
 }
 
-module.exports = { login };
+/**
+ * Đổi mật khẩu (Bearer). Xóa cờ mustChangePassword sau khi đổi thành công.
+ */
+async function changePassword(req, res) {
+  try {
+    const { currentPassword, newPassword } = req.body || {};
+    if (!currentPassword || !newPassword || String(newPassword).length < 8) {
+      return res.status(400).json({ error: 'Mật khẩu mới cần tối thiểu 8 ký tự' });
+    }
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+    if (!user) {
+      return res.status(404).json({ error: 'Không tìm thấy tài khoản' });
+    }
+    const ok = await verifyPassword(String(currentPassword), user.password);
+    if (!ok) {
+      return res.status(401).json({ error: 'Mật khẩu hiện tại không đúng' });
+    }
+    const hash = await hashPassword(String(newPassword));
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { password: hash, mustChangePassword: false },
+    });
+    res.json({ ok: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: 'Không đổi được mật khẩu' });
+  }
+}
+
+module.exports = { login, finalizeLogin, changePassword };

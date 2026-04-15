@@ -7,30 +7,31 @@ const { AppError } = require('../errors/AppError');
 const {
   generateUniqueStudentCode,
   parseIntakeYear,
-  assertValidMajorCode,
+  parseMajorCode,
 } = require('../utils/codes');
+const { parseAndValidateCccd } = require('../utils/cccd');
+const { assertCccdGloballyAvailable } = require('../utils/cccdAvailability');
+const { allocateUniqueSchoolEmail } = require('../utils/studentEmail');
+const { publicUrlForStoredPath, persistStudentUploads, removeStudentUploadDir } = require('../utils/studentFiles');
 
 const DEFAULT_STUDENT_PASSWORD = 'student123';
-
-/** Excel import: nếu không có cột năm/mã ngành */
-function defaultImportIntakeYear() {
-  const y = parseInt(process.env.STUDENT_DEFAULT_INTAKE_YEAR || '', 10);
-  if (Number.isInteger(y) && y >= 1990 && y <= 2100) return y;
-  return new Date().getFullYear();
-}
-
-function defaultImportMajorCode() {
-  const raw = process.env.STUDENT_DEFAULT_MAJOR_CODE;
-  const m = raw != null && String(raw).trim() !== '' ? String(raw).trim() : 'CNTT';
-  return assertValidMajorCode(m);
-}
 
 function formatStudent(s) {
   const u = s.user;
   const hasLoggedIn = Boolean(u?.lastLoginAt);
+  const avatar =
+    s.avatarPath != null && String(s.avatarPath).trim() !== ''
+      ? publicUrlForStoredPath(s.avatarPath)
+      : avatarUrl(s.name);
+  const cccdDigits = s.cccd != null ? String(s.cccd) : '';
+  const cccdMasked =
+    cccdDigits.length >= 4 ? `****${cccdDigits.slice(-4)}` : cccdDigits ? '****' : null;
   return {
     id: s.id,
     studentCode: s.studentCode,
+    intakeYear: s.intakeYear,
+    majorCode: s.majorCode,
+    cccdMasked,
     name: s.name,
     dateOfBirth: s.dob.toISOString().slice(0, 10),
     gender: genderToVi(s.gender),
@@ -40,12 +41,22 @@ function formatStudent(s) {
     className: s.class?.name || '',
     parentName: s.parentName || '',
     parentPhone: s.parentPhone || '',
-    avatar: avatarUrl(s.name),
-    accountActive: u?.isActive !== false,
+    avatar,
+    documents: {
+      graduationCertificate: publicUrlForStoredPath(s.graduationCertPath),
+      birthCertificate: publicUrlForStoredPath(s.birthCertPath),
+      idCardFront: publicUrlForStoredPath(s.idCardFrontPath),
+      idCardBack: publicUrlForStoredPath(s.idCardBackPath),
+    },
+    studyStatus: s.studyStatus || 'STUDYING',
+    accountStatus: u?.accountStatus || (u?.isActive === false ? 'BANNED' : 'ACTIVE'),
+    mustChangePassword: u?.mustChangePassword === true,
+    accountActive:
+      u?.isActive !== false &&
+      u?.accountStatus !== 'BANNED' &&
+      u?.accountStatus !== 'DELETED',
     hasLoggedIn,
     lastLoginAt: u?.lastLoginAt ? u.lastLoginAt.toISOString() : null,
-    ...(s.intakeYear != null && { intakeYear: s.intakeYear }),
-    ...(s.majorCode != null && { majorCode: s.majorCode }),
   };
 }
 
@@ -93,8 +104,8 @@ function mapImportRow(row) {
     parentPhone: String(
       pick('sdt phu huynh', 'sdt phuhuynh', 'parentphone', 'dien thoai phu huynh') || '',
     ).trim(),
-    intakeYear: pick('nam nhap hoc', 'nam nhập học', 'intake year', 'intakeyear', 'khoa', 'năm nhập học'),
-    majorCode: pick('ma nganh', 'mã ngành', 'major', 'majorcode', 'nganh'),
+    intakeYear: pick('nam nhap hoc', 'namnhaphoc', 'intakeyear', 'nam tk', 'nam nhap'),
+    majorCode: pick('ma nganh', 'manganh', 'major', 'majorcode', 'nganh'),
   };
 }
 
@@ -186,8 +197,15 @@ async function createStudent(body) {
     throw new AppError('Ngày sinh không hợp lệ', 400);
   }
 
-  const intakeYear = parseIntakeYear(body.intakeYear);
-  const majorCode = assertValidMajorCode(body.majorCode);
+  let intakeYear;
+  let majorCode;
+  try {
+    intakeYear = parseIntakeYear(body.intakeYear);
+    majorCode = parseMajorCode(body.majorCode);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Dữ liệu năm nhập học / mã ngành không hợp lệ';
+    throw new AppError(msg, 400);
+  }
 
   return prisma.$transaction(async (tx) => {
     const studentCode = await generateUniqueStudentCode(tx, { intakeYear, majorCode });
@@ -196,6 +214,7 @@ async function createStudent(body) {
         email,
         password: pwd,
         roleId: role.id,
+        mustChangePassword: false,
       },
     });
     const student = await tx.student.create({
@@ -220,8 +239,118 @@ async function createStudent(body) {
 }
 
 /**
+ * Tạo học sinh đầy đủ: email tự sinh, mật khẩu = hash(CCCD), giấy tờ upload.
+ * @param {Record<string, unknown>} body — từ multipart (string fields)
+ * @param {Record<string, { buffer: Buffer, originalname: string } | undefined>} files
+ */
+async function createStudentWithProfile(body, files) {
+  const role = await prisma.role.findUnique({ where: { name: 'STUDENT' } });
+  if (!role) {
+    throw new AppError('Role STUDENT missing — run seed', 500);
+  }
+
+  const requiredFiles = [
+    ['graduationCertificate', 'Bằng tốt nghiệp'],
+    ['birthCertificate', 'Giấy khai sinh'],
+    ['idCardFront', 'CCCD mặt trước'],
+    ['idCardBack', 'CCCD mặt sau'],
+    ['avatar', 'Ảnh đại diện'],
+  ];
+  const missing = requiredFiles
+    .filter(([k]) => !files?.[k]?.buffer)
+    .map(([, label]) => label);
+  if (missing.length > 0) {
+    throw new AppError(`Thiếu file bắt buộc: ${missing.join(', ')}`, 400);
+  }
+
+  const cls = await prisma.class.findFirst({ where: { name: String(body.className || '').trim() } });
+  if (!cls) {
+    throw new AppError('Lớp không tồn tại', 400);
+  }
+
+  let cccd;
+  try {
+    cccd = parseAndValidateCccd(body.cccd);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'CCCD không hợp lệ';
+    throw new AppError(msg, 400);
+  }
+
+  await assertCccdGloballyAvailable(prisma, cccd);
+
+  const name = String(body.name || '').trim();
+  if (!name) {
+    throw new AppError('Họ tên bắt buộc', 400);
+  }
+
+  const dob = new Date(String(body.dateOfBirth || ''));
+  if (Number.isNaN(dob.getTime())) {
+    throw new AppError('Ngày sinh không hợp lệ', 400);
+  }
+
+  let intakeYear;
+  let majorCode;
+  try {
+    intakeYear = parseIntakeYear(body.intakeYear);
+    majorCode = parseMajorCode(body.majorCode);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Dữ liệu năm nhập học / mã ngành không hợp lệ';
+    throw new AppError(msg, 400);
+  }
+
+  const pwd = await hashPassword(cccd);
+
+  const studentRow = await prisma.$transaction(async (tx) => {
+    const studentCode = await generateUniqueStudentCode(tx, { intakeYear, majorCode });
+    const email = await allocateUniqueSchoolEmail(tx, name, studentCode);
+    const user = await tx.user.create({
+      data: {
+        email,
+        password: pwd,
+        roleId: role.id,
+        mustChangePassword: true,
+      },
+    });
+    const student = await tx.student.create({
+      data: {
+        studentCode,
+        intakeYear,
+        majorCode,
+        cccd,
+        userId: user.id,
+        name,
+        dob,
+        gender: viToGender(body.gender || 'Nam'),
+        address: body.address ? String(body.address) : null,
+        phone: body.phone ? String(body.phone) : null,
+        parentName: body.parentName ? String(body.parentName) : null,
+        parentPhone: body.parentPhone ? String(body.parentPhone) : null,
+        classId: cls.id,
+      },
+      include: { user: true, class: true },
+    });
+    return student;
+  });
+
+  const paths = await persistStudentUploads(studentRow.id, files);
+  if (Object.keys(paths).length > 0) {
+    await prisma.student.update({
+      where: { id: studentRow.id },
+      data: paths,
+    });
+  }
+
+  const full = await prisma.student.findUnique({
+    where: { id: studentRow.id },
+    include: { user: true, class: true },
+  });
+  return formatStudent(full);
+}
+
+/**
  * Nhập học sinh từ buffer Excel (.xlsx / .xls).
- * Cột gợi ý: Họ tên, Email (tùy), Ngày sinh, Giới tính, Lớp, SĐT, Phụ huynh, SĐT phụ huynh.
+ * Cột gợi ý: Họ tên, Email (tùy), Ngày sinh, Giới tính, Lớp, SĐT, Phụ huynh, SĐT phụ huynh,
+ * Năm nhập học (tùy, mặc định năm hiện tại), Mã ngành (tùy, 4 chữ A–Z, mặc định CNTT).
  */
 async function importStudentsFromBuffer(buffer) {
   if (!buffer || !Buffer.isBuffer(buffer)) {
@@ -279,6 +408,28 @@ async function importStudentsFromBuffer(buffer) {
 
     const genderEnum = parseGenderCell(mapped.gender) || 'MALE';
 
+    let intakeYear;
+    try {
+      const rawY = mapped.intakeYear;
+      intakeYear =
+        rawY != null && String(rawY).trim() !== ''
+          ? parseIntakeYear(rawY)
+          : new Date().getFullYear();
+    } catch {
+      errors.push({ row: rowIndex, message: 'Năm nhập học không hợp lệ (2000–2099)' });
+      continue;
+    }
+
+    let majorCode;
+    try {
+      const rawM = mapped.majorCode;
+      majorCode =
+        rawM != null && String(rawM).trim() !== '' ? parseMajorCode(rawM) : 'CNTT';
+    } catch {
+      errors.push({ row: rowIndex, message: 'Mã ngành phải gồm đúng 4 chữ cái A–Z' });
+      continue;
+    }
+
     let email = mapped.email;
     if (!email) {
       const slug = mapped.name
@@ -297,32 +448,19 @@ async function importStudentsFromBuffer(buffer) {
       continue;
     }
 
-    let intakeYear;
-    let majorCode;
-    try {
-      intakeYear = defaultImportIntakeYear();
-      if (mapped.intakeYear != null && String(mapped.intakeYear).trim() !== '') {
-        intakeYear = parseIntakeYear(mapped.intakeYear);
-      }
-      majorCode = defaultImportMajorCode();
-      if (mapped.majorCode != null && String(mapped.majorCode).trim() !== '') {
-        majorCode = assertValidMajorCode(mapped.majorCode);
-      }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Năm nhập học hoặc mã ngành không hợp lệ';
-      errors.push({ row: rowIndex, message: msg });
-      continue;
-    }
-
     try {
       const row = await prisma.$transaction(async (tx) => {
-        const studentCode = await generateUniqueStudentCode(tx, { intakeYear, majorCode });
+        const studentCode = await generateUniqueStudentCode(tx, {
+          intakeYear,
+          majorCode,
+        });
         const pwd = await hashPassword(DEFAULT_STUDENT_PASSWORD);
         const user = await tx.user.create({
           data: {
             email,
             password: pwd,
             roleId: role.id,
+            mustChangePassword: false,
           },
         });
         const student = await tx.student.create({
@@ -404,6 +542,11 @@ async function deleteStudent(id) {
   if (!s) {
     return false;
   }
+  try {
+    await removeStudentUploadDir(sid);
+  } catch (e) {
+    console.error('removeStudentUploadDir', e);
+  }
   await prisma.user.delete({ where: { id: s.userId } });
   return true;
 }
@@ -414,6 +557,7 @@ module.exports = {
   getStudentByUserId,
   getStudentQrPngBuffer,
   createStudent,
+  createStudentWithProfile,
   importStudentsFromBuffer,
   updateStudent,
   deleteStudent,

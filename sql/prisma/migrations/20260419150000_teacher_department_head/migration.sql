@@ -1,0 +1,2 @@
+ALTER TABLE "Teacher" ADD COLUMN IF NOT EXISTS "isDepartmentHead" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "Teacher" ADD COLUMN IF NOT EXISTS "departmentSubject" TEXT;

@@ -27,6 +27,20 @@ const createStudent = asyncHandler(async (req, res) => {
   res.status(201).json(row);
 });
 
+/** multipart/form-data: hồ sơ đầy đủ + giấy tờ; email & mã HS tự sinh; mật khẩu = CCCD (hash) */
+const createStudentComplete = asyncHandler(async (req, res) => {
+  const f = req.files || {};
+  const files = {
+    graduationCertificate: f.graduationCertificate?.[0],
+    birthCertificate: f.birthCertificate?.[0],
+    idCardFront: f.idCardFront?.[0],
+    idCardBack: f.idCardBack?.[0],
+    avatar: f.avatar?.[0],
+  };
+  const row = await studentService.createStudentWithProfile(req.body, files);
+  res.status(201).json(row);
+});
+
 const updateStudent = asyncHandler(async (req, res) => {
   const row = await studentService.updateStudent(req.params.id, req.body);
   if (!row) {
@@ -66,6 +80,7 @@ module.exports = {
   getStudent,
   getMyStudentProfile,
   createStudent,
+  createStudentComplete,
   updateStudent,
   removeStudent,
   getStudentQrPng,

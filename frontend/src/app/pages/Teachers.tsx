@@ -19,8 +19,17 @@ interface Teacher {
   gender: string;
   address: string;
   qualifications: string;
+  workStatus?: "TEACHING" | "ON_LEAVE";
+  isDepartmentHead?: boolean;
+  departmentSubject?: string;
   assignedClasses: string[];
   avatar: string;
+  /** Đường dẫn tương đối /uploads/... — QR nhận diện (không dùng đăng nhập) */
+  qrCodeUrl?: string | null;
+  /** URL đầy đủ trùng nội dung QR — mở trên điện thoại khi cần */
+  publicProfileUrl?: string | null;
+  accountStatus?: "ACTIVE" | "BANNED" | "DELETED";
+  accountActive?: boolean;
 }
 
 const Teachers = () => {
@@ -44,6 +53,8 @@ const Teachers = () => {
 
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedSubject, setSelectedSubject] = useState("all");
+  const [selectedStatus, setSelectedStatus] = useState<"all" | "ACTIVE" | "BANNED" | "DELETED">("all");
+  const [selectedWorkStatus, setSelectedWorkStatus] = useState<"all" | "TEACHING" | "ON_LEAVE">("all");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTeacher, setEditingTeacher] = useState<Teacher | null>(null);
   const [viewingTeacher, setViewingTeacher] = useState<Teacher | null>(null);
@@ -60,7 +71,11 @@ const Teachers = () => {
       teacher.email.toLowerCase().includes(q) ||
       (teacher.teacherCode && teacher.teacherCode.toLowerCase().includes(q));
     const matchesSubject = selectedSubject === "all" || teacher.subject === selectedSubject;
-    return matchesSearch && matchesSubject;
+    const st = teacher.accountStatus || "ACTIVE";
+    const matchesStatus = selectedStatus === "all" || st === selectedStatus;
+    const work = teacher.workStatus || "TEACHING";
+    const matchesWork = selectedWorkStatus === "all" || work === selectedWorkStatus;
+    return matchesSearch && matchesSubject && matchesStatus && matchesWork;
   });
 
   const handleAddTeacher = () => {
@@ -87,7 +102,7 @@ const Teachers = () => {
     setViewingTeacher(teacher);
   };
 
-  const handleSaveTeacher = async (teacherData: Partial<Teacher>) => {
+  const handleSaveTeacher = async (teacherData: Partial<Teacher> | FormData) => {
     try {
       if (editingTeacher) {
         await api.patch(`teachers/${editingTeacher.id}`, teacherData);
@@ -117,7 +132,7 @@ const Teachers = () => {
       </div>
 
       <Card hover={false}>
-        <div className="flex flex-col gap-6 md:flex-row">
+        <div className="flex flex-col gap-6 md:flex-row md:flex-wrap">
           <div className="relative min-w-0 flex-1">
             <Search className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
             <input
@@ -140,6 +155,25 @@ const Teachers = () => {
               </option>
             ))}
           </select>
+          <select
+            value={selectedStatus}
+            onChange={(e) => setSelectedStatus(e.target.value as typeof selectedStatus)}
+            className="rounded-xl border border-gray-200 px-4 py-2.5 outline-none focus:ring-2 focus:ring-primary/25 md:min-w-[200px]"
+          >
+            <option value="all">Mọi trạng thái</option>
+            <option value="ACTIVE">Hoạt động</option>
+            <option value="BANNED">Bị ban</option>
+            <option value="DELETED">Đã xóa tài khoản</option>
+          </select>
+          <select
+            value={selectedWorkStatus}
+            onChange={(e) => setSelectedWorkStatus(e.target.value as typeof selectedWorkStatus)}
+            className="rounded-xl border border-gray-200 px-4 py-2.5 outline-none focus:ring-2 focus:ring-primary/25 md:min-w-[220px]"
+          >
+            <option value="all">Mọi trạng thái công tác</option>
+            <option value="TEACHING">Đang giảng dạy</option>
+            <option value="ON_LEAVE">Bảo lưu / tạm nghỉ</option>
+          </select>
         </div>
       </Card>
 
@@ -158,10 +192,75 @@ const Teachers = () => {
 
               <div className="mb-4 text-center">
                 <h3 className="mb-1 text-xl font-semibold text-gray-900">{teacher.name}</h3>
-                <p className="mb-2 font-mono text-xs text-gray-500">Mã GV: {teacher.teacherCode}</p>
+                <p className="mb-1 rounded-lg bg-gray-50 px-2 py-1 font-mono text-sm font-semibold tracking-wide text-gray-800">
+                  {teacher.teacherCode}
+                </p>
+                <p className="mb-2 text-[11px] text-gray-500">Mã giáo viên</p>
+                {teacher.qrCodeUrl ? (
+                  <div className="mx-auto mb-2 flex justify-center">
+                    <img
+                      src={teacher.qrCodeUrl}
+                      alt=""
+                      className="h-20 w-20 rounded-lg border border-gray-200 bg-white p-1 object-contain shadow-sm"
+                    />
+                  </div>
+                ) : (
+                  <p className="mb-2 text-[11px] text-amber-700">Chưa có file QR trên server</p>
+                )}
+                {teacher.publicProfileUrl ? (
+                  <div className="mb-2 rounded-lg border border-dashed border-amber-200 bg-amber-50/90 px-2 py-2 text-left text-[10px] leading-snug text-amber-950">
+                    <p className="font-medium">Mở trên điện thoại (cùng Wi‑Fi):</p>
+                    <a
+                      href={teacher.publicProfileUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-1 block break-all font-mono text-[10px] text-primary underline"
+                    >
+                      {teacher.publicProfileUrl}
+                    </a>
+                    <p className="mt-1 text-[9px] text-amber-900/90">
+                      QR chứa đúng link này. Quét bằng điện thoại mà trống: điện thoại không hiểu{" "}
+                      <span className="font-mono">localhost</span> — trong{" "}
+                      <code className="rounded bg-white/80 px-0.5">backend/.env</code> đặt ví dụ{" "}
+                      <code className="rounded bg-white/80 px-0.5">PUBLIC_APP_URL=http://192.168.1.5:5173</code>{" "}
+                      (IP Wi‑Fi của máy bạn; cổng Vite mặc định 5173), khởi động lại backend, F5 trang Quản lý GV.
+                    </p>
+                  </div>
+                ) : null}
                 <span className="inline-block rounded-full bg-primary/10 px-3 py-1 text-sm font-medium text-primary">
                   {teacher.subject}
                 </span>
+                <div className="mt-1">
+                  {teacher.isDepartmentHead ? (
+                    <span className="inline-block rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-800">
+                      Trưởng bộ môn {teacher.departmentSubject || teacher.subject}
+                    </span>
+                  ) : (
+                    <span className="inline-block rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">
+                      Giáo viên bộ môn {teacher.subject}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-2">
+                  {(teacher.accountStatus || "ACTIVE") === "DELETED" ? (
+                    <span className="inline-block rounded-full bg-gray-200 px-2 py-0.5 text-xs font-medium text-gray-700">Đã xóa</span>
+                  ) : (teacher.accountStatus || "ACTIVE") === "BANNED" ? (
+                    <span className="inline-block rounded-full bg-rose-100 px-2 py-0.5 text-xs font-medium text-rose-800">Bị ban</span>
+                  ) : (
+                    <span className="inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">Hoạt động</span>
+                  )}
+                </div>
+                <div className="mt-1">
+                  {teacher.workStatus === "ON_LEAVE" ? (
+                    <span className="inline-block rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-800">
+                      Bảo lưu / tạm nghỉ
+                    </span>
+                  ) : (
+                    <span className="inline-block rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800">
+                      Đang giảng dạy
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="mb-4 space-y-2">
@@ -230,6 +329,7 @@ const Teachers = () => {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         title={editingTeacher ? "Chỉnh sửa giáo viên" : "Thêm giáo viên mới"}
+        size="full"
       >
         <TeacherForm
           key={editingTeacher ? `e-${editingTeacher.id}` : "new"}
@@ -246,12 +346,36 @@ const Teachers = () => {
       >
         {viewingTeacher && (
           <div className="flex flex-col gap-6">
-            <div className="flex items-center gap-4 border-b border-gray-200 pb-6">
-              <img src={viewingTeacher.avatar} alt="" className="h-20 w-20 rounded-full object-cover ring-2 ring-gray-100" />
-              <div>
+            <div className="flex flex-col gap-4 border-b border-gray-200 pb-6 sm:flex-row sm:items-start">
+              <img src={viewingTeacher.avatar} alt="" className="h-20 w-20 shrink-0 rounded-full object-cover ring-2 ring-gray-100" />
+              <div className="min-w-0 flex-1">
                 <h3 className="text-xl font-semibold text-gray-900">{viewingTeacher.name}</h3>
-                <p className="font-mono text-sm text-gray-600">Mã GV: {viewingTeacher.teacherCode}</p>
-                <p className="text-gray-600">Giáo viên môn {viewingTeacher.subject}</p>
+                <p className="mt-1 text-xs text-gray-500">Mã giáo viên</p>
+                <p className="font-mono text-lg font-semibold tracking-wide text-primary">{viewingTeacher.teacherCode}</p>
+                {viewingTeacher.isDepartmentHead ? (
+                  <p className="text-gray-600">
+                    Trưởng bộ môn {viewingTeacher.departmentSubject || viewingTeacher.subject}
+                  </p>
+                ) : (
+                  <p className="text-gray-600">Giáo viên bộ môn {viewingTeacher.subject}</p>
+                )}
+              </div>
+              <div className="flex shrink-0 flex-col items-center rounded-xl border border-gray-200 bg-gray-50/80 p-3 sm:items-stretch">
+                <p className="mb-2 text-center text-xs font-medium text-gray-600">QR nhận diện</p>
+                <p className="mb-2 text-center text-[10px] leading-tight text-gray-500">
+                  Không dùng để đăng nhập — chỉ hiển thị mã GV
+                </p>
+                {viewingTeacher.qrCodeUrl ? (
+                  <img
+                    src={viewingTeacher.qrCodeUrl}
+                    alt={`QR ${viewingTeacher.teacherCode}`}
+                    className="mx-auto h-36 w-36 rounded-lg border border-white bg-white p-1 object-contain shadow-sm"
+                  />
+                ) : (
+                  <p className="max-w-[140px] text-center text-xs text-amber-800">
+                    Chưa có ảnh QR. Thêm giáo viên mới sẽ tự tạo; giáo viên cũ cần chạy seed hoặc cập nhật backend.
+                  </p>
+                )}
               </div>
             </div>
 

@@ -19,7 +19,22 @@ function requireAuth(req, res, next) {
       id: payload.sub,
       email: payload.email,
       role: payload.role,
+      mustChangePassword: payload.mustChangePassword === true,
     };
+
+    if (req.user.role === 'STUDENT' && req.user.mustChangePassword) {
+      const url = (req.originalUrl || '').split('?')[0];
+      const allowed =
+        (req.method === 'POST' && url === '/api/auth/change-password') ||
+        (req.method === 'GET' && url === '/api/students/me');
+      if (!allowed) {
+        return res.status(403).json({
+          error: 'Vui lòng đổi mật khẩu trước khi tiếp tục.',
+          code: 'MUST_CHANGE_PASSWORD',
+        });
+      }
+    }
+
     return next();
   } catch {
     return res.status(401).json({ error: 'Phiên đăng nhập hết hạn hoặc không hợp lệ' });

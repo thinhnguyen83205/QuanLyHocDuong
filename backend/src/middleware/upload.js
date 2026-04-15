@@ -14,4 +14,32 @@ const excelUpload = multer({
   },
 });
 
-module.exports = { excelUpload };
+const DOC_IMAGE_MAX = 8 * 1024 * 1024;
+
+const studentProfileUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: DOC_IMAGE_MAX, files: 6 },
+  fileFilter(req, file, cb) {
+    const name = String(file.originalname || '').toLowerCase();
+    if (/\.(pdf|jpe?g|png|webp)$/i.test(name)) {
+      cb(null, true);
+      return;
+    }
+    cb(new AppError('File giấy tờ chỉ nhận .pdf, .jpg, .jpeg, .png, .webp', 400));
+  },
+});
+
+const teacherProfileUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: DOC_IMAGE_MAX, files: 8 },
+  fileFilter(req, file, cb) {
+    const name = String(file.originalname || '').toLowerCase();
+    if (/\.(pdf|jpe?g|png|webp)$/i.test(name)) {
+      cb(null, true);
+      return;
+    }
+    cb(new AppError('File hồ sơ giáo viên chỉ nhận .pdf, .jpg, .jpeg, .png, .webp', 400));
+  },
+});
+
+module.exports = { excelUpload, studentProfileUpload, teacherProfileUpload, DOC_IMAGE_MAX };

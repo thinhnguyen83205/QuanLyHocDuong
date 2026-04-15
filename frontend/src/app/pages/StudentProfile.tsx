@@ -5,6 +5,8 @@ import { api } from "../../lib/api";
 interface StudentProfileData {
   id: number;
   studentCode: string;
+  intakeYear?: number;
+  majorCode?: string;
   name: string;
   dateOfBirth: string;
   gender: string;
@@ -41,6 +43,20 @@ const StudentProfile = () => {
     return <p className="text-sm text-red-600">Không tải được hồ sơ học sinh.</p>;
   }
 
+  const getSchoolYearRange = (intakeYear?: number, className?: string) => {
+    if (intakeYear == null) return null;
+    const currentYear = new Date().getFullYear();
+    const m = /^(\d{2})/.exec(String(className || "").trim());
+    const grade = m ? Number(m[1]) : NaN;
+
+    if (grade >= 10 && grade <= 12) {
+      const start = currentYear - (grade - 9);
+      return { start, end: start + 3 };
+    }
+
+    return { start: intakeYear, end: intakeYear + 3 };
+  };
+
   return (
     <div className="mx-auto max-w-3xl">
       <Card hover={false}>
@@ -49,12 +65,35 @@ const StudentProfile = () => {
           <div>
             <h2 className="text-xl font-bold text-gray-900">{profile.name}</h2>
             <p className="text-sm text-gray-600">
-              {profile.studentCode} • Lớp {profile.className || "—"}
+              {profile.studentCode}
             </p>
           </div>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <p className="text-xs text-gray-500">Khóa học</p>
+            <p className="text-sm text-gray-900">
+              {profile.intakeYear
+                ? (() => {
+                    const range = getSchoolYearRange(profile.intakeYear, profile.className);
+                    return range ? `${range.start} - ${range.end}` : "—";
+                  })()
+                : "—"}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-gray-500">Ngành học</p>
+            <p className="text-sm text-gray-900">{profile.majorCode || "—"}</p>
+          </div>
+          <div>
+            <p className="text-xs text-gray-500">Lớp đang học</p>
+            <p className="text-sm text-gray-900">{profile.className || "—"}</p>
+          </div>
+          <div>
+            <p className="text-xs text-gray-500">Mã học sinh</p>
+            <p className="text-sm text-gray-900 font-mono">{profile.studentCode || "—"}</p>
+          </div>
           <div>
             <p className="text-xs text-gray-500">Ngày sinh</p>
             <p className="text-sm text-gray-900">{profile.dateOfBirth || "—"}</p>

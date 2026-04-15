@@ -39,6 +39,8 @@ interface Student {
   parentPhone: string;
   avatar: string;
   accountActive?: boolean;
+  accountStatus?: "ACTIVE" | "BANNED" | "DELETED";
+  studyStatus?: "STUDYING" | "ON_LEAVE";
   hasLoggedIn?: boolean;
   lastLoginAt?: string | null;
 }
@@ -68,7 +70,7 @@ const Students = () => {
 
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedClass, setSelectedClass] = useState("all");
-  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "locked" | "first">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "locked" | "first" | "onleave" | "deleted" | "banned">("all");
   const [userRole, setUserRole] = useState(() => localStorage.getItem("userRole") || "");
   const [resetTarget, setResetTarget] = useState<Student | null>(null);
   const [newPassword, setNewPassword] = useState("");
@@ -76,8 +78,62 @@ const Students = () => {
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [viewingStudent, setViewingStudent] = useState<Student | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const [classNames, setClassNames] = useState<string[]>([]);
 
-  const classes = ["Tất cả", "10A1", "10B1", "11B2", "12A3"];
+  const getSchoolYearRange = (intakeYear?: number, className?: string) => {
+    if (intakeYear == null) return null;
+    const currentYear = new Date().getFullYear();
+    const m = /^(\d{2})/.exec(String(className || "").trim());
+    const grade = m ? Number(m[1]) : NaN;
+
+    if (grade >= 10 && grade <= 12) {
+      const start = currentYear - (grade - 9);
+      return { start, end: start + 3 };
+    }
+
+    return { start: intakeYear, end: intakeYear + 3 };
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get<string[]>("meta/class-names")
+      .then(({ data }) => {
+        if (cancelled) return;
+        if (Array.isArray(data) && data.length > 0) {
+          setClassNames(data);
+          return;
+        }
+        const fallback = Array.from(
+          new Set(
+            students
+              .map((s) => String(s.className || "").trim())
+              .filter(Boolean),
+          ),
+        ).sort();
+        setClassNames(fallback);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        const fallback = Array.from(
+          new Set(
+            students
+              .map((s) => String(s.className || "").trim())
+              .filter(Boolean),
+          ),
+        ).sort();
+        setClassNames(fallback);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [students]);
+
+  useEffect(() => {
+    if (selectedClass !== "all" && !classNames.includes(selectedClass)) {
+      setSelectedClass("all");
+    }
+  }, [selectedClass, classNames]);
 
   const filteredStudents = students.filter((student) => {
     const q = searchTerm.toLowerCase();
@@ -88,11 +144,16 @@ const Students = () => {
     const matchesClass = selectedClass === "all" || student.className === selectedClass;
     const active = student.accountActive !== false;
     const logged = Boolean(student.hasLoggedIn);
+    const accountStatus = student.accountStatus || (active ? "ACTIVE" : "BANNED");
+    const studyStatus = student.studyStatus || "STUDYING";
     const matchesStatus =
       statusFilter === "all" ||
       (statusFilter === "active" && active && logged) ||
       (statusFilter === "locked" && !active) ||
-      (statusFilter === "first" && active && !logged);
+      (statusFilter === "first" && active && !logged) ||
+      (statusFilter === "onleave" && studyStatus === "ON_LEAVE") ||
+      (statusFilter === "deleted" && accountStatus === "DELETED") ||
+      (statusFilter === "banned" && accountStatus === "BANNED");
     return matchesSearch && matchesClass && matchesStatus;
   });
 
@@ -183,6 +244,19 @@ const Students = () => {
     }
   };
 
+  const handleSaveFullProfile = async (fd: FormData) => {
+    try {
+      const { data } = await api.post<Student>("students/complete", fd);
+      await loadStudents();
+      setIsModalOpen(false);
+      alert(
+        `Đã tạo hồ sơ đầy đủ.\nEmail: ${data.email}\nMã HS: ${data.studentCode}\nHọc sinh đăng nhập bằng mã HS + mật khẩu (số CCCD), sau đó đổi mật khẩu.`,
+      );
+    } catch (err) {
+      alertApiError(err, "Không tạo được hồ sơ — kiểm tra CCCD, file và quyền (ADMIN/TEACHER).", "Lỗi tạo hồ sơ");
+    }
+  };
+
   return (
     <div className="flex flex-col gap-6">
       {loading ? <p className="text-sm text-gray-600">Đang tải dữ liệu từ API…</p> : null}
@@ -219,7 +293,7 @@ const Students = () => {
                 className="appearance-none rounded-xl border border-gray-200 bg-white py-2.5 pl-10 pr-8 outline-none focus:ring-2 focus:ring-primary/25"
               >
                 <option value="all">Tất cả lớp</option>
-                {classes.slice(1).map((cls) => (
+                {classNames.map((cls) => (
                   <option key={cls} value={cls}>
                     {cls}
                   </option>
@@ -237,6 +311,9 @@ const Students = () => {
                 <option value="active">Đã từng đăng nhập</option>
                 <option value="first">Chưa đăng nhập lần nào</option>
                 <option value="locked">Đã khóa</option>
+                <option value="onleave">Bảo lưu</option>
+                <option value="banned">Bị ban</option>
+                <option value="deleted">Tài khoản đã xóa</option>
               </select>
             </div>
             <MotionButton type="button" variant="secondary" className="!py-2.5">
@@ -321,7 +398,19 @@ const Students = () => {
                 </div>
               </TableCell>
               <TableCell>
-                {student.accountActive === false ? (
+                {(student.accountStatus || (student.accountActive === false ? "BANNED" : "ACTIVE")) === "DELETED" ? (
+                  <span className="inline-block rounded-full bg-gray-200 px-2 py-0.5 text-xs font-medium text-gray-700">
+                    Đã xóa
+                  </span>
+                ) : (student.accountStatus || (student.accountActive === false ? "BANNED" : "ACTIVE")) === "BANNED" ? (
+                  <span className="inline-block rounded-full bg-rose-100 px-2 py-0.5 text-xs font-medium text-rose-800">
+                    Bị ban
+                  </span>
+                ) : student.studyStatus === "ON_LEAVE" ? (
+                  <span className="inline-block rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-800">
+                    Bảo lưu
+                  </span>
+                ) : student.accountActive === false ? (
                   <span className="inline-block rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800">
                     Khóa
                   </span>
@@ -363,11 +452,43 @@ const Students = () => {
                         type="button"
                         whileHover={{ scale: 1.08 }}
                         whileTap={{ scale: 0.95 }}
-                        onClick={() => void toggleStudentActive(student)}
+                        onClick={() =>
+                          void api.patch(`admin/students/${student.id}/account`, {
+                            accountStatus: student.accountStatus === "BANNED" ? "ACTIVE" : "BANNED",
+                          }).then(loadStudents)
+                        }
                         className="rounded-lg px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100"
-                        title={student.accountActive === false ? "Mở khóa" : "Khóa TK"}
+                        title={student.accountStatus === "BANNED" ? "Bỏ ban" : "Ban tài khoản"}
                       >
-                        {student.accountActive === false ? "Mở khóa" : "Khóa"}
+                        {student.accountStatus === "BANNED" ? "Bỏ ban" : "Ban"}
+                      </motion.button>
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.08 }}
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() =>
+                          void api.patch(`admin/students/${student.id}/account`, {
+                            studyStatus: student.studyStatus === "ON_LEAVE" ? "STUDYING" : "ON_LEAVE",
+                          }).then(loadStudents)
+                        }
+                        className="rounded-lg px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100"
+                        title={student.studyStatus === "ON_LEAVE" ? "Bỏ bảo lưu" : "Chuyển bảo lưu"}
+                      >
+                        {student.studyStatus === "ON_LEAVE" ? "Học lại" : "Bảo lưu"}
+                      </motion.button>
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.08 }}
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() =>
+                          void api.patch(`admin/students/${student.id}/account`, {
+                            accountStatus: "DELETED",
+                          }).then(loadStudents)
+                        }
+                        className="rounded-lg px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100"
+                        title="Đánh dấu tài khoản đã xóa"
+                      >
+                        Xóa TK
                       </motion.button>
                     </>
                   ) : null}
@@ -416,11 +537,13 @@ const Students = () => {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         title={editingStudent ? "Chỉnh sửa học sinh" : "Thêm học sinh mới"}
+        size="full"
       >
         <StudentForm
           key={editingStudent ? `e-${editingStudent.id}` : "new"}
           student={editingStudent}
           onSave={handleSaveStudent}
+          onSaveFull={handleSaveFullProfile}
           onCancel={() => setIsModalOpen(false)}
         />
       </Modal>
@@ -442,6 +565,10 @@ const Students = () => {
                 <h3 className="text-xl font-semibold text-gray-900">{viewingStudent.name}</h3>
                 <p className="text-gray-600">Lớp {viewingStudent.className}</p>
                 <p className="mt-1 font-mono text-sm text-gray-700">Mã HS: {viewingStudent.studentCode}</p>
+                {viewingStudent.intakeYear != null ? (() => {
+                  const range = getSchoolYearRange(viewingStudent.intakeYear, viewingStudent.className);
+                  return range ? <p className="text-sm text-gray-600">Khóa {range.start} - {range.end}</p> : null;
+                })() : null}
               </div>
               <div className="flex shrink-0 flex-col items-center gap-1 rounded-xl border border-gray-100 bg-gray-50 p-3">
                 <StudentQrThumb studentId={viewingStudent.id} className="h-28 w-28 rounded-lg border border-white bg-white object-contain p-1 shadow-sm" />

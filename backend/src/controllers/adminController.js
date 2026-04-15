@@ -8,10 +8,12 @@ const resetStudentPassword = asyncHandler(async (req, res) => {
 });
 
 const patchStudentAccount = asyncHandler(async (req, res) => {
-  const { isActive } = req.body || {};
-  const result = await adminService.setStudentAccountActive({
+  const { isActive, accountStatus, studyStatus } = req.body || {};
+  const result = await adminService.setStudentStatuses({
     studentId: req.params.id,
     isActive,
+    accountStatus,
+    studyStatus,
   });
   res.json(result);
 });

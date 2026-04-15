@@ -13,11 +13,16 @@ import Grades from "./pages/Grades";
 import AttendanceScan from "./pages/AttendanceScan";
 import StudentProfile from "./pages/StudentProfile";
 import NotFound from "./pages/NotFound";
+import TeacherPublic from "./pages/TeacherPublic";
 
 export const router = createBrowserRouter([
   {
     path: "/login",
     Component: Login,
+  },
+  {
+    path: "/gv/:teacherCode",
+    Component: TeacherPublic,
   },
   {
     path: "/",

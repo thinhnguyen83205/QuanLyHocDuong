@@ -1,12 +1,46 @@
 const express = require('express');
 const c = require('../controllers/schoolController');
 const { requireAuth, requireRoles } = require('../middleware/auth');
+const { teacherProfileUpload } = require('../middleware/upload');
 
 const router = express.Router();
 
+router.post(
+  '/teachers/check-in',
+  requireAuth,
+  requireRoles('ADMIN', 'TEACHER'),
+  c.postTeacherCheckIn,
+);
 router.get('/teachers', requireAuth, requireRoles('ADMIN', 'TEACHER'), c.getTeachers);
-router.post('/teachers', requireAuth, requireRoles('ADMIN'), c.postTeacher);
-router.patch('/teachers/:id', requireAuth, requireRoles('ADMIN'), c.patchTeacher);
+router.get('/teachers/:id/qr', requireAuth, requireRoles('ADMIN', 'TEACHER'), c.getTeacherQrPng);
+router.post(
+  '/teachers',
+  requireAuth,
+  requireRoles('ADMIN'),
+  teacherProfileUpload.fields([
+    { name: 'bachelorDegree', maxCount: 1 },
+    { name: 'masterDegree', maxCount: 1 },
+    { name: 'phdDegree', maxCount: 1 },
+    { name: 'idCardFront', maxCount: 1 },
+    { name: 'idCardBack', maxCount: 1 },
+    { name: 'avatar', maxCount: 1 },
+  ]),
+  c.postTeacher,
+);
+router.patch(
+  '/teachers/:id',
+  requireAuth,
+  requireRoles('ADMIN'),
+  teacherProfileUpload.fields([
+    { name: 'bachelorDegree', maxCount: 1 },
+    { name: 'masterDegree', maxCount: 1 },
+    { name: 'phdDegree', maxCount: 1 },
+    { name: 'idCardFront', maxCount: 1 },
+    { name: 'idCardBack', maxCount: 1 },
+    { name: 'avatar', maxCount: 1 },
+  ]),
+  c.patchTeacher,
+);
 router.delete('/teachers/:id', requireAuth, requireRoles('ADMIN'), c.removeTeacher);
 
 router.get('/subjects', requireAuth, requireRoles('ADMIN', 'TEACHER'), c.getSubjects);

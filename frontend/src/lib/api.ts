@@ -9,13 +9,24 @@ export const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
-  if (isSessionExpired()) {
+  const reqUrl = typeof config.url === "string" ? config.url : "";
+  const isPublicApi = reqUrl.includes("public/");
+  if (!isPublicApi && isSessionExpired()) {
     logoutAndRedirect();
     return Promise.reject(new axios.Cancel("Session expired"));
   }
   const token = localStorage.getItem("accessToken");
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
+  }
+  /** FormData cần boundary tự động — không gửi Content-Type: application/json */
+  if (typeof FormData !== "undefined" && config.data instanceof FormData && config.headers) {
+    const h = config.headers as { delete?: (key: string) => void; "Content-Type"?: string };
+    if (typeof h.delete === "function") {
+      h.delete("Content-Type");
+    } else {
+      delete (config.headers as Record<string, unknown>)["Content-Type"];
+    }
   }
   return config;
 });
@@ -31,7 +42,9 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (axios.isAxiosError(error) && error.response?.status === 401) {
+    const reqUrl = axios.isAxiosError(error) ? error.config?.url || "" : "";
+    const isPublicApi = reqUrl.includes("public/");
+    if (axios.isAxiosError(error) && error.response?.status === 401 && !isPublicApi) {
       logoutAndRedirect();
     }
     return Promise.reject(error);

@@ -18,6 +18,9 @@ function figmaAssetResolver() {
 
 export default defineConfig({
   server: {
+    /** Cho phép mở http://<IP_LAN>:5173 từ điện thoại cùng Wi‑Fi (khi PUBLIC_APP_URL dùng IP này). */
+    host: true,
+    port: 5173,
     proxy: {
       '/api': {
         target: 'http://localhost:3000',
@@ -27,6 +30,11 @@ export default defineConfig({
         target: 'http://localhost:3000',
         changeOrigin: true,
         ws: true,
+      },
+      /** Ảnh hồ sơ / QR phục vụ từ backend (express.static uploads) */
+      '/uploads': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
       },
     },
   },

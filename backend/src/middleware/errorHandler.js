@@ -14,7 +14,15 @@ function errorHandler(err, req, res, next) {
   }
 
   if (err.code === 'P2002') {
-    return res.status(400).json({ error: 'Email đã tồn tại' });
+    const target = err.meta?.target;
+    const t = Array.isArray(target) ? target.join(',') : String(target || '');
+    if (t.includes('cccd')) {
+      return res.status(400).json({ error: 'Số CCCD đã tồn tại' });
+    }
+    if (t.includes('email')) {
+      return res.status(400).json({ error: 'Email đã tồn tại' });
+    }
+    return res.status(400).json({ error: 'Dữ liệu trùng ràng buộc duy nhất' });
   }
 
   const status = err.statusCode ?? err.status ?? 500;

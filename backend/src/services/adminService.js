@@ -31,13 +31,10 @@ async function resetStudentPassword({ studentId, newPassword }) {
   return { ok: true };
 }
 
-async function setStudentAccountActive({ studentId, isActive }) {
+async function setStudentStatuses({ studentId, isActive, accountStatus, studyStatus }) {
   const sid = Number(studentId);
   if (!Number.isInteger(sid) || sid < 1) {
     throw new AppError('studentId không hợp lệ', 400);
-  }
-  if (typeof isActive !== 'boolean') {
-    throw new AppError('isActive phải là true/false', 400);
   }
 
   const student = await prisma.student.findUnique({
@@ -51,11 +48,46 @@ async function setStudentAccountActive({ studentId, isActive }) {
     throw new AppError('Không phải tài khoản học sinh', 400);
   }
 
+  /** @type {Record<string, unknown>} */
+  const userData = {};
+  /** @type {Record<string, unknown>} */
+  const studentData = {};
+
+  if (typeof isActive === 'boolean') {
+    userData.isActive = isActive;
+  }
+  if (accountStatus != null) {
+    const st = String(accountStatus).toUpperCase();
+    if (!['ACTIVE', 'BANNED', 'DELETED'].includes(st)) {
+      throw new AppError('accountStatus không hợp lệ', 400);
+    }
+    userData.accountStatus = st;
+    if (st === 'DELETED') {
+      userData.isActive = false;
+    }
+  }
+  if (studyStatus != null) {
+    const ss = String(studyStatus).toUpperCase();
+    if (!['STUDYING', 'ON_LEAVE'].includes(ss)) {
+      throw new AppError('studyStatus không hợp lệ', 400);
+    }
+    studentData.studyStatus = ss;
+  }
+  if (Object.keys(userData).length === 0 && Object.keys(studentData).length === 0) {
+    throw new AppError('Không có thay đổi trạng thái', 400);
+  }
+
   await prisma.user.update({
     where: { id: student.userId },
-    data: { isActive },
+    data: userData,
   });
-  return { ok: true, isActive };
+  if (Object.keys(studentData).length > 0) {
+    await prisma.student.update({
+      where: { id: sid },
+      data: studentData,
+    });
+  }
+  return { ok: true, ...userData, ...studentData };
 }
 
-module.exports = { resetStudentPassword, setStudentAccountActive };
+module.exports = { resetStudentPassword, setStudentStatuses };

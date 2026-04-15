@@ -1,6 +1,9 @@
 const prisma = require('../lib/prisma');
 const { hashPassword } = require('../utils/password');
-const { generateUniqueTeacherCode } = require('../utils/codes');
+const { generateUniqueTeacherCode, parseIntakeYear, parseMajorCode } = require('../utils/codes');
+const { parseAndValidateCccd } = require('../utils/cccd');
+const { assertCccdGloballyAvailable } = require('../utils/cccdAvailability');
+const { allocateUniqueTeacherSchoolEmail } = require('../utils/teacherEmail');
 const {
   genderToVi,
   viToGender,
@@ -10,13 +13,49 @@ const {
   timesForPeriod,
   computeAverage,
 } = require('../utils/schoolMappers');
+const {
+  publicUrlForStoredPath,
+  persistTeacherUploads,
+  removeTeacherUploadDir,
+  writeTeacherQrPng,
+  getTeacherQrPngBuffer: buildTeacherQrPngBuffer,
+} = require('../utils/teacherFiles');
+const { getPublicTeacherCardUrl } = require('../utils/teacherQr');
 
-const DEFAULT_TEACHER_PASSWORD = 'teacher123';
+function normalizeAssignedClasses(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map((x) => String(x).trim()).filter(Boolean);
+  }
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((x) => String(x).trim()).filter(Boolean);
+      }
+    } catch {
+      return raw
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean);
+    }
+  }
+  return [];
+}
 
 function formatTeacher(t) {
+  const accountStatus = t.user?.accountStatus || (t.user?.isActive === false ? 'BANNED' : 'ACTIVE');
+  const avatar =
+    t.avatarPath != null && String(t.avatarPath).trim() !== ''
+      ? publicUrlForStoredPath(t.avatarPath)
+      : avatarUrl(t.name);
+  const cccdDigits = t.cccd != null ? String(t.cccd) : '';
+  const cccdMasked =
+    cccdDigits.length >= 4 ? `****${cccdDigits.slice(-4)}` : cccdDigits ? '****' : null;
   return {
     id: t.id,
     teacherCode: t.teacherCode,
+    intakeYear: t.intakeYear ?? null,
+    majorCode: t.majorCode ?? null,
     name: t.name,
     email: t.email,
     phone: t.phone || '',
@@ -25,8 +64,25 @@ function formatTeacher(t) {
     gender: t.gender ? genderToVi(t.gender) : '',
     address: t.address || '',
     qualifications: t.qualifications || '',
+    workStatus: t.workStatus || 'TEACHING',
+    isDepartmentHead: t.isDepartmentHead === true,
+    departmentSubject: t.departmentSubject || '',
     assignedClasses: (t.homeroomClasses || []).map((c) => c.name),
-    avatar: avatarUrl(t.name),
+    avatar,
+    documents: {
+      bachelorDegree: publicUrlForStoredPath(t.bachelorCertPath),
+      masterDegree: publicUrlForStoredPath(t.masterCertPath),
+      phdDegree: publicUrlForStoredPath(t.phdCertPath),
+      idCardFront: publicUrlForStoredPath(t.idCardFrontPath),
+      idCardBack: publicUrlForStoredPath(t.idCardBackPath),
+    },
+    accountStatus,
+    accountActive: t.user?.isActive !== false && accountStatus !== 'BANNED' && accountStatus !== 'DELETED',
+    cccdMasked,
+    qrCodeUrl: publicUrlForStoredPath(t.qrCodePath),
+    /** Cùng nội dung URL trong QR — mở thủ công nếu quét lỗi (cần đúng PUBLIC_APP_URL khi dùng điện thoại). */
+    publicProfileUrl: getPublicTeacherCardUrl(t.teacherCode),
+    mustChangePassword: t.user?.mustChangePassword === true,
   };
 }
 
@@ -49,36 +105,213 @@ async function listTeachers() {
     include: { subjects: true, homeroomClasses: true, user: true },
     orderBy: { id: 'asc' },
   });
-  return rows.map(formatTeacher);
+  const filled = await Promise.all(
+    rows.map(async (t) => {
+      if (!t.teacherCode) return t;
+      try {
+        const rel = await writeTeacherQrPng(t.id, t.teacherCode);
+        if (!t.qrCodePath) {
+          return prisma.teacher.update({
+            where: { id: t.id },
+            data: { qrCodePath: rel },
+            include: { subjects: true, homeroomClasses: true, user: true },
+          });
+        }
+        return t;
+      } catch (e) {
+        console.error('ensureTeacherQr', e);
+        return t;
+      }
+    }),
+  );
+  return filled.map(formatTeacher);
 }
 
-async function createTeacher(body) {
+function parseOptionalDateOnly(raw) {
+  if (raw == null || String(raw).trim() === '') return startOfLocalDay();
+  const s = String(raw).trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return startOfLocalDay();
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  return new Date(y, mo - 1, d);
+}
+
+function startOfLocalDay(now = new Date()) {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
+/**
+ * Trang quét QR — không lộ email/SĐT/CCCD.
+ * @param {string} teacherCode
+ */
+async function getPublicTeacherProfile(teacherCode) {
+  const code = String(teacherCode || '').trim();
+  if (!code) {
+    return { valid: false, isSchoolTeacher: false };
+  }
+  const t = await prisma.teacher.findFirst({
+    where: { teacherCode: { equals: code, mode: 'insensitive' } },
+    include: { subjects: { take: 1, orderBy: { id: 'asc' } } },
+  });
+  if (!t) {
+    return { valid: false, isSchoolTeacher: false, message: 'Không tìm thấy mã trong hệ thống' };
+  }
+
+  const today = startOfLocalDay();
+  const checkedInToday = await prisma.teacherCheckIn.findFirst({
+    where: { teacherId: t.id, date: today },
+    select: { id: true },
+  });
+
+  const subj = t.subjects[0]?.name || '—';
+  let roleTitle;
+  if (t.isDepartmentHead) {
+    roleTitle = `Trưởng bộ môn ${t.departmentSubject || subj}`;
+  } else {
+    roleTitle = `Giáo viên bộ môn ${subj}`;
+  }
+
+  return {
+    valid: true,
+    isSchoolTeacher: true,
+    teacherCode: t.teacherCode,
+    name: t.name,
+    dateOfBirth: t.dateOfBirth ? t.dateOfBirth.toISOString().slice(0, 10) : null,
+    gender: t.gender ? genderToVi(t.gender) : null,
+    roleTitle,
+    subject: subj,
+    workStatus: t.workStatus,
+    workStatusLabel: t.workStatus === 'ON_LEAVE' ? 'Bảo lưu / tạm nghỉ' : 'Đang giảng dạy',
+    avatarUrl:
+      t.avatarPath != null && String(t.avatarPath).trim() !== ''
+        ? publicUrlForStoredPath(t.avatarPath)
+        : avatarUrl(t.name),
+    checkedInToday: Boolean(checkedInToday),
+  };
+}
+
+/**
+ * Điểm danh giáo viên (ADMIN hoặc TEACHER đã đăng nhập).
+ * @param {{ teacherCode?: unknown, date?: unknown }} body
+ */
+async function recordTeacherCheckIn(body, actorUserId) {
+  const code = String(body?.teacherCode || '').trim();
+  if (!code) {
+    throw Object.assign(new Error('Thiếu mã giáo viên'), { status: 400 });
+  }
+  const t = await prisma.teacher.findFirst({
+    where: { teacherCode: { equals: code, mode: 'insensitive' } },
+    select: { id: true, teacherCode: true },
+  });
+  if (!t) {
+    throw Object.assign(new Error('Không tìm thấy giáo viên'), { status: 404 });
+  }
+  const dateOnly = parseOptionalDateOnly(body?.date);
+  await prisma.teacherCheckIn.upsert({
+    where: {
+      teacherId_date: {
+        teacherId: t.id,
+        date: dateOnly,
+      },
+    },
+    create: {
+      teacherId: t.id,
+      date: dateOnly,
+      recordedByUserId: actorUserId,
+    },
+    update: {
+      recordedByUserId: actorUserId,
+    },
+  });
+  return {
+    ok: true,
+    teacherCode: t.teacherCode,
+    date: dateOnly.toISOString().slice(0, 10),
+  };
+}
+
+/** PNG — thẻ nhận diện (không dùng đăng nhập) */
+async function getTeacherQrPngBuffer(id) {
+  const tid = Number(id);
+  if (!Number.isInteger(tid) || tid < 1) return null;
+  const t = await prisma.teacher.findUnique({
+    where: { id: tid },
+    select: { teacherCode: true, qrCodePath: true },
+  });
+  if (!t) return null;
+  return buildTeacherQrPngBuffer(t.qrCodePath, t.teacherCode);
+}
+
+async function createTeacher(body, files = {}) {
   const role = await prisma.role.findUnique({ where: { name: 'TEACHER' } });
   if (!role) throw Object.assign(new Error('Role TEACHER missing — run seed'), { status: 500 });
 
-  const email = String(body.email || '').trim().toLowerCase();
-  const pwd = await hashPassword(body.password || DEFAULT_TEACHER_PASSWORD);
+  let cccd;
+  try {
+    cccd = parseAndValidateCccd(body.cccd);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'CCCD không hợp lệ';
+    throw Object.assign(new Error(msg), { status: 400 });
+  }
 
-  const teacher = await prisma.$transaction(async (tx) => {
-    const teacherCode = await generateUniqueTeacherCode(tx);
+  let intakeYear;
+  let majorCode;
+  try {
+    intakeYear = parseIntakeYear(body.intakeYear);
+    majorCode = parseMajorCode(body.majorCode);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Năm tuyển dụng / mã ngành không hợp lệ';
+    throw Object.assign(new Error(msg), { status: 400 });
+  }
+
+  const name = String(body.name || '').trim();
+  if (!name) {
+    throw Object.assign(new Error('Họ tên bắt buộc'), { status: 400 });
+  }
+
+  const accountStatusRaw = String(body.accountStatus || 'ACTIVE').toUpperCase();
+  const accountStatus = ['ACTIVE', 'BANNED', 'DELETED'].includes(accountStatusRaw) ? accountStatusRaw : 'ACTIVE';
+  const workStatusRaw = String(body.workStatus || 'TEACHING').toUpperCase();
+  const workStatus = ['TEACHING', 'ON_LEAVE'].includes(workStatusRaw) ? workStatusRaw : 'TEACHING';
+  const isDepartmentHead = String(body.isDepartmentHead || '').toLowerCase() === 'true' || body.isDepartmentHead === true;
+  const departmentSubject = isDepartmentHead ? String(body.departmentSubject || body.subject || '').trim() : null;
+
+  const { id: teacherId, teacherCode } = await prisma.$transaction(async (tx) => {
+    await assertCccdGloballyAvailable(tx, cccd);
+
+    const code = await generateUniqueTeacherCode(tx, { intakeYear, majorCode });
+    const email = await allocateUniqueTeacherSchoolEmail(tx, name, code);
+    const pwd = await hashPassword(cccd);
+
     const user = await tx.user.create({
       data: {
         email,
         password: pwd,
         roleId: role.id,
+        accountStatus,
+        isActive: accountStatus !== 'DELETED',
+        mustChangePassword: true,
       },
     });
     const t = await tx.teacher.create({
       data: {
-        teacherCode,
+        teacherCode: code,
+        intakeYear,
+        majorCode,
+        cccd,
         userId: user.id,
-        name: String(body.name || '').trim(),
+        name,
         email,
         phone: body.phone || null,
         dateOfBirth: body.dateOfBirth ? new Date(body.dateOfBirth) : null,
         gender: body.gender ? viToGender(body.gender) : null,
         address: body.address || null,
         qualifications: body.qualifications || null,
+        workStatus,
+        isDepartmentHead,
+        departmentSubject: departmentSubject || null,
       },
     });
     await tx.subject.create({
@@ -91,24 +324,38 @@ async function createTeacher(body) {
         color: 'blue',
       },
     });
-    return t.id;
+    return { id: t.id, teacherCode: t.teacherCode };
   });
 
-  if (Array.isArray(body.assignedClasses) && body.assignedClasses.length) {
+  const assignedClasses = normalizeAssignedClasses(body.assignedClasses);
+  if (assignedClasses.length) {
     await prisma.class.updateMany({
-      where: { name: { in: body.assignedClasses } },
-      data: { teacherId: teacher },
+      where: { name: { in: assignedClasses } },
+      data: { teacherId },
     });
   }
 
+  const docPaths = await persistTeacherUploads(teacherId, files);
+  const updateData = { ...docPaths };
+
+  try {
+    updateData.qrCodePath = await writeTeacherQrPng(teacherId, teacherCode);
+  } catch (e) {
+    console.error('writeTeacherQrPng', e);
+  }
+
+  if (Object.keys(updateData).length > 0) {
+    await prisma.teacher.update({ where: { id: teacherId }, data: updateData });
+  }
+
   const full = await prisma.teacher.findUnique({
-    where: { id: teacher },
+    where: { id: teacherId },
     include: { subjects: true, homeroomClasses: true, user: true },
   });
   return formatTeacher(full);
 }
 
-async function updateTeacher(id, body) {
+async function updateTeacher(id, body, files = {}) {
   const tid = Number(id);
   const existing = await prisma.teacher.findUnique({
     where: { id: tid },
@@ -117,11 +364,68 @@ async function updateTeacher(id, body) {
   if (!existing) return null;
 
   await prisma.$transaction(async (tx) => {
+    if (body.cccd !== undefined && body.cccd !== null && String(body.cccd).trim() !== '') {
+      let newCccd;
+      try {
+        newCccd = parseAndValidateCccd(body.cccd);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'CCCD không hợp lệ';
+        throw Object.assign(new Error(msg), { status: 400 });
+      }
+      if (newCccd !== existing.cccd) {
+        await assertCccdGloballyAvailable(tx, newCccd, { excludeTeacherId: tid });
+        await tx.teacher.update({ where: { id: tid }, data: { cccd: newCccd } });
+        const pwd = await hashPassword(newCccd);
+        await tx.user.update({
+          where: { id: existing.userId },
+          data: { password: pwd, mustChangePassword: true },
+        });
+      }
+    }
+    if (body.intakeYear != null && String(body.intakeYear).trim() !== '') {
+      try {
+        const iy = parseIntakeYear(body.intakeYear);
+        await tx.teacher.update({ where: { id: tid }, data: { intakeYear: iy } });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Năm không hợp lệ';
+        throw Object.assign(new Error(msg), { status: 400 });
+      }
+    }
+    if (body.majorCode != null && String(body.majorCode).trim() !== '') {
+      try {
+        const mc = parseMajorCode(body.majorCode);
+        await tx.teacher.update({ where: { id: tid }, data: { majorCode: mc } });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Mã ngành không hợp lệ';
+        throw Object.assign(new Error(msg), { status: 400 });
+      }
+    }
     if (body.email) {
       const em = String(body.email).trim().toLowerCase();
       await tx.user.update({ where: { id: existing.userId }, data: { email: em } });
       await tx.teacher.update({ where: { id: tid }, data: { email: em } });
     }
+    if (body.accountStatus != null || body.isActive != null) {
+      const userData = {};
+      if (body.accountStatus != null) {
+        const st = String(body.accountStatus).toUpperCase();
+        if (!['ACTIVE', 'BANNED', 'DELETED'].includes(st)) {
+          throw Object.assign(new Error('accountStatus không hợp lệ'), { status: 400 });
+        }
+        userData.accountStatus = st;
+        if (st === 'DELETED') userData.isActive = false;
+      }
+      if (typeof body.isActive === 'boolean') {
+        userData.isActive = body.isActive;
+      }
+      if (Object.keys(userData).length > 0) {
+        await tx.user.update({ where: { id: existing.userId }, data: userData });
+      }
+    }
+    const nextIsDepartmentHead =
+      body.isDepartmentHead != null
+        ? String(body.isDepartmentHead).toLowerCase() === 'true' || body.isDepartmentHead === true
+        : existing.isDepartmentHead === true;
     await tx.teacher.update({
       where: { id: tid },
       data: {
@@ -131,6 +435,11 @@ async function updateTeacher(id, body) {
         ...(body.gender != null && { gender: viToGender(body.gender) }),
         ...(body.address !== undefined && { address: body.address || null }),
         ...(body.qualifications !== undefined && { qualifications: body.qualifications || null }),
+        ...(body.workStatus != null && { workStatus: String(body.workStatus).toUpperCase() === 'ON_LEAVE' ? 'ON_LEAVE' : 'TEACHING' }),
+        ...(body.isDepartmentHead != null && { isDepartmentHead: nextIsDepartmentHead }),
+        ...((body.departmentSubject !== undefined || body.isDepartmentHead != null) && {
+          departmentSubject: nextIsDepartmentHead ? (body.departmentSubject || existing.departmentSubject || null) : null,
+        }),
       },
     });
   });
@@ -142,11 +451,30 @@ async function updateTeacher(id, body) {
     }
   }
 
-  if (Array.isArray(body.assignedClasses) && body.assignedClasses.length) {
+  const assignedClasses = normalizeAssignedClasses(body.assignedClasses);
+  if (assignedClasses.length) {
     await prisma.class.updateMany({
-      where: { name: { in: body.assignedClasses } },
+      where: { name: { in: assignedClasses } },
       data: { teacherId: tid },
     });
+  }
+
+  const docPaths = await persistTeacherUploads(tid, files);
+  if (Object.keys(docPaths).length > 0) {
+    await prisma.teacher.update({ where: { id: tid }, data: docPaths });
+  }
+
+  const qrRow = await prisma.teacher.findUnique({
+    where: { id: tid },
+    select: { teacherCode: true },
+  });
+  if (qrRow?.teacherCode) {
+    try {
+      const rel = await writeTeacherQrPng(tid, qrRow.teacherCode);
+      await prisma.teacher.update({ where: { id: tid }, data: { qrCodePath: rel } });
+    } catch (e) {
+      console.error('writeTeacherQr on update', e);
+    }
   }
 
   const full = await prisma.teacher.findUnique({
@@ -159,6 +487,11 @@ async function updateTeacher(id, body) {
 async function deleteTeacher(id) {
   const t = await prisma.teacher.findUnique({ where: { id: Number(id) } });
   if (!t) return false;
+  try {
+    await removeTeacherUploadDir(t.id);
+  } catch (e) {
+    console.error('removeTeacherUploadDir', e);
+  }
   await prisma.user.delete({ where: { id: t.userId } });
   return true;
 }
@@ -381,6 +714,9 @@ async function metaClassNames() {
 
 module.exports = {
   listTeachers,
+  getTeacherQrPngBuffer,
+  getPublicTeacherProfile,
+  recordTeacherCheckIn,
   createTeacher,
   updateTeacher,
   deleteTeacher,

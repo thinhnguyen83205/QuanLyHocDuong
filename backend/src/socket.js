@@ -54,7 +54,7 @@ function attachSocket(httpServer) {
         next(new Error('UNAUTHORIZED'));
         return;
       }
-      if (user.isActive === false) {
+      if (user.isActive === false || user.accountStatus === 'BANNED' || user.accountStatus === 'DELETED') {
         next(new Error('UNAUTHORIZED'));
         return;
       }

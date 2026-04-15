@@ -24,13 +24,13 @@ const Login = () => {
     if (localStorage.getItem("isLoggedIn")) navigate("/", { replace: true });
   }, [navigate]);
 
-  /** Demo khi backend không chạy — HS dùng mã HSSEED001 (sau seed) */
+  /** Demo khi backend không chạy — HS sau seed: mã đầu tiên HS26CNTT0001 (demo@student) */
   const demoStaff = [
     { email: "admin@school.edu.vn", password: "admin123", role: "ADMIN", name: "Quản trị viên" },
     { email: "teacher@school.edu.vn", password: "teacher123", role: "TEACHER", name: "Nguyễn Văn An" },
   ];
   const demoStudent = {
-    studentCode: "HSSEED001",
+    studentCode: "HS26CNTT0001",
     password: "student123",
     role: "STUDENT",
     name: "Nguyễn Minh Tuấn",
@@ -237,7 +237,7 @@ const Login = () => {
                         setFormData({ ...formData, studentCode: e.target.value.toUpperCase() })
                       }
                       className="w-full rounded-xl border border-gray-200 py-3 pl-11 pr-4 font-mono uppercase outline-none transition-all focus:border-primary/40 focus:ring-2 focus:ring-primary/25"
-                      placeholder="VD: HSSEED001"
+                      placeholder="VD: HS26CNTT0001"
                       required
                     />
                   </div>

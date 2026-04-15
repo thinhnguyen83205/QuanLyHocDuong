@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { Link, useParams } from "react-router";
 import { Printer } from "lucide-react";
+import axios from "axios";
 import { api } from "../../lib/api";
 import { StudentQrThumb } from "../components/StudentQrThumb";
 import { MotionButton } from "../components/MotionButton";
@@ -11,26 +12,45 @@ interface CardStudent {
   studentCode: string;
   name: string;
   dateOfBirth: string;
-  gender: string;
   className: string;
-  email: string;
+  avatar?: string;
 }
+
+const SCHOOL_NAME = "TRƯỜNG THCS NGUYỄN TRƯỜNG TỘ";
+const SCHOOL_ADMIN = "UBND QUẬN ĐỐNG ĐA";
+const SCHOOL_SHORT = "NTT";
+const CARD_RULES = [
+  "Thẻ học sinh dùng để ra vào trường và xác nhận học sinh của trường.",
+  "Học sinh phải mang thẻ trong giờ học và hoạt động tại trường.",
+  "Làm mất thẻ phải báo giáo viên chủ nhiệm để được cấp lại.",
+  "Không cho mượn hoặc sử dụng thẻ sai mục đích.",
+  "Mã check trên thẻ dùng để xác thực học sinh trong hệ thống.",
+];
 
 export default function StudentCard() {
   const { id } = useParams<{ id: string }>();
-  const [student, setStudent] = useState<CardStudent | null>(undefined);
+  const [student, setStudent] = useState<CardStudent | null | undefined>(undefined);
+  const [loadError, setLoadError] = useState("");
   const sid = id ? Number(id) : NaN;
 
   const load = useCallback(async () => {
+    setLoadError("");
     if (!Number.isFinite(sid)) {
       setStudent(null);
+      setLoadError("ID học sinh không hợp lệ.");
       return;
     }
     try {
       const { data } = await api.get<CardStudent>(`students/${sid}`);
       setStudent(data);
-    } catch {
+    } catch (err) {
       setStudent(null);
+      if (axios.isAxiosError(err)) {
+        const msg = (err.response?.data as { error?: string } | undefined)?.error;
+        setLoadError(msg || "Không tải được dữ liệu thẻ học sinh.");
+      } else {
+        setLoadError("Không tải được dữ liệu thẻ học sinh.");
+      }
     }
   }, [sid]);
 
@@ -44,13 +64,22 @@ export default function StudentCard() {
   if (!student) {
     return (
       <Card hover={false}>
-        <p className="text-gray-700">Không tìm thấy học sinh.</p>
+        <p className="text-gray-700">{loadError || "Không tìm thấy học sinh."}</p>
+        <div className="mt-3 flex items-center gap-3">
+          <MotionButton type="button" variant="secondary" onClick={() => void load()}>
+            Thử lại
+          </MotionButton>
+        </div>
         <Link to="/students" className="mt-4 inline-block text-primary hover:underline">
           ← Quay lại danh sách
         </Link>
       </Card>
     );
   }
+
+  const birth = new Date(student.dateOfBirth);
+  const schoolYearStart = birth.getFullYear() + 13;
+  const schoolYearEnd = birth.getFullYear() + 16;
 
   return (
     <div className="student-card-print flex flex-col gap-6">
@@ -67,41 +96,83 @@ export default function StudentCard() {
         </Link>
       </div>
 
-      <div className="mx-auto w-full max-w-md rounded-2xl border-2 border-gray-200 bg-white p-8 shadow-lg print:border-gray-400 print:shadow-none">
-        <div className="text-center">
-          <p className="text-xs font-semibold uppercase tracking-widest text-primary">Thẻ học sinh</p>
-          <h1 className="mt-2 text-2xl font-bold text-gray-900">{student.name}</h1>
-          <p className="mt-1 font-mono text-sm text-gray-600">{student.studentCode}</p>
+      <div className="student-card-canvas mx-auto grid w-full max-w-5xl gap-8 lg:grid-cols-2">
+        <div className="card-face overflow-hidden rounded-[20px] border-2 border-gray-300 bg-white shadow-xl print:shadow-none">
+          <div className="bg-[#2D3691] px-5 pb-6 pt-4 text-center text-white">
+            <p className="text-[11px] font-semibold tracking-wide">{SCHOOL_ADMIN}</p>
+            <h2 className="text-[22px] font-bold uppercase leading-tight">{SCHOOL_NAME}</h2>
+            <div className="relative mt-3 flex items-center justify-center">
+              <div className="z-10 flex h-20 w-20 items-center justify-center rounded-full border-4 border-white bg-[#21306f] text-2xl font-black">
+                {SCHOOL_SHORT}
+              </div>
+              <div className="absolute top-9 h-6 w-[120%] rounded-t-full border-t-4 border-red-500 bg-white" />
+            </div>
+          </div>
+
+          <div className="px-6 pb-6 pt-4">
+            <p className="text-center text-[34px] font-extrabold uppercase tracking-wide text-red-600">THẺ HỌC SINH</p>
+            <div className="mt-4 flex justify-center">
+              <div className="w-44 overflow-hidden rounded-xl border-4 border-sky-500 bg-sky-100">
+                <img
+                  src={student.avatar || "https://placehold.co/280x360?text=Ảnh+HS"}
+                  alt={student.name}
+                  className="h-56 w-full object-cover"
+                />
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-1 text-center">
+              <h3 className="text-[30px] font-black uppercase leading-tight text-red-600">{student.name}</h3>
+              <p className="text-xl font-semibold text-gray-800">
+                Ngày sinh: <span className="text-[#2D3691]">{birth.toLocaleDateString("vi-VN")}</span>
+              </p>
+              <p className="text-2xl font-semibold text-gray-800">
+                Lớp: <span className="text-[#2D3691]">{student.className || "—"}</span>
+              </p>
+              <p className="text-2xl font-semibold text-gray-800">
+                Mã học sinh: <span className="font-mono text-[#2D3691]">{student.studentCode}</span>
+              </p>
+            </div>
+
+            <div className="mt-5 rounded-md bg-[#2D3691] py-2 text-center text-lg font-bold text-white">
+              Niên khóa: {schoolYearStart} - {schoolYearEnd}
+            </div>
+          </div>
         </div>
 
-        <div className="mt-6 flex justify-center">
-          <StudentQrThumb
-            studentId={student.id}
-            className="h-44 w-44 rounded-xl border-2 border-gray-100 bg-white object-contain p-2 print:border-gray-300"
-          />
-        </div>
-        <p className="mt-2 text-center text-xs text-gray-500">
-          QR chỉ dùng nhận diện / điểm danh — không dùng đăng nhập
-        </p>
+        <div className="card-face overflow-hidden rounded-[20px] border-2 border-gray-300 bg-white shadow-xl print:shadow-none">
+          <div className="bg-[#2D3691] px-5 pb-6 pt-4 text-center text-white">
+            <h2 className="text-[20px] font-bold uppercase leading-tight">{SCHOOL_NAME}</h2>
+            <p className="text-[26px] font-extrabold uppercase leading-tight">NỘI QUY SỬ DỤNG THẺ</p>
+            <div className="relative mt-3 flex items-center justify-center">
+              <div className="z-10 flex h-20 w-20 items-center justify-center rounded-full border-4 border-white bg-[#21306f] text-2xl font-black">
+                {SCHOOL_SHORT}
+              </div>
+              <div className="absolute top-9 h-6 w-[120%] rounded-t-full border-t-4 border-red-500 bg-white" />
+            </div>
+          </div>
 
-        <dl className="mt-8 space-y-2 border-t border-gray-100 pt-6 text-sm">
-          <div className="flex justify-between gap-4">
-            <dt className="text-gray-500">Lớp</dt>
-            <dd className="font-medium text-gray-900">{student.className || "—"}</dd>
+          <div className="px-6 pb-6 pt-4">
+            <ol className="list-decimal space-y-2 pl-5 text-lg leading-relaxed text-gray-800">
+              {CARD_RULES.map((rule) => (
+                <li key={rule}>{rule}</li>
+              ))}
+            </ol>
+
+            <div className="mt-6 rounded-lg border border-gray-300 bg-white p-3">
+              <div className="flex items-center justify-center">
+                <StudentQrThumb
+                  studentId={student.id}
+                  className="h-28 w-28 rounded border border-gray-200 bg-white object-contain p-1"
+                />
+              </div>
+              <p className="mt-2 rounded bg-gray-100 px-2 py-1 text-center font-mono text-sm text-gray-700">
+                CHECK-{student.studentCode}
+              </p>
+              <p className="mt-1 text-center text-xs text-gray-500">Quét mã để kiểm tra có phải học sinh của trường hay không</p>
+            </div>
           </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-gray-500">Ngày sinh</dt>
-            <dd className="text-gray-900">{new Date(student.dateOfBirth).toLocaleDateString("vi-VN")}</dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-gray-500">Giới tính</dt>
-            <dd className="text-gray-900">{student.gender}</dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-gray-500">Email hệ thống</dt>
-            <dd className="max-w-[60%] truncate text-right text-gray-700">{student.email}</dd>
-          </div>
-        </dl>
+        </div>
       </div>
     </div>
   );

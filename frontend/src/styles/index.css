@@ -6,6 +6,34 @@
   .no-print {
     display: none !important;
   }
+  /* Chỉ in vùng thẻ học sinh, ẩn toàn bộ layout web */
+  body * {
+    visibility: hidden !important;
+  }
+  .student-card-print,
+  .student-card-print * {
+    visibility: visible !important;
+  }
+  .student-card-print {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  .student-card-canvas {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 12mm !important;
+    max-width: 100% !important;
+    margin: 0 auto !important;
+  }
+  .card-face {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
+  }
   body {
     background: white;
   }

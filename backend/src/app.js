@@ -1,7 +1,9 @@
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
-const { login } = require('./controllers/authController');
+const { login, changePassword } = require('./controllers/authController');
+const { requireAuth } = require('./middleware/auth');
 const studentRoutes = require('./routes/student.routes');
 const apiRoutes = require('./routes/index');
 const attendanceRoutes = require('./routes/attendance.routes');
@@ -25,6 +27,15 @@ function createApp() {
   app.use(express.json());
 
   app.post('/api/auth/login', loginLimiter, login);
+  app.post('/api/auth/change-password', requireAuth, changePassword);
+
+  app.use(
+    '/uploads',
+    express.static(path.join(__dirname, '..', 'uploads'), {
+      fallthrough: false,
+      maxAge: '1d',
+    }),
+  );
 
   app.use('/api', studentRoutes);
   app.use('/api', apiRoutes);

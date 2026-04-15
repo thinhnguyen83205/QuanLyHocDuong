@@ -33,6 +33,7 @@
     "xlsx": "^0.18.5"
   },
   "prisma": {
-    "seed": "node prisma/seed.js"
+    "schema": "../sql/prisma/schema.prisma",
+    "seed": "node ../sql/prisma/seed.js"
   }
 }

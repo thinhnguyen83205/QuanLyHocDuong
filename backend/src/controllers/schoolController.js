@@ -14,23 +14,74 @@ async function getTeachers(req, res) {
   }
 }
 
-async function postTeacher(req, res) {
+async function postTeacherCheckIn(req, res) {
   try {
-    const row = await schoolService.createTeacher(req.body);
+    const row = await schoolService.recordTeacherCheckIn(req.body || {}, req.user.id);
     res.status(201).json(row);
   } catch (e) {
-    if (e.code === 'P2002') return res.status(400).json({ error: 'Email đã tồn tại' });
+    sendErr(res, e, 400);
+  }
+}
+
+async function getTeacherQrPng(req, res) {
+  try {
+    const buf = await schoolService.getTeacherQrPngBuffer(req.params.id);
+    if (!buf) return res.status(404).json({ error: 'Không tìm thấy giáo viên' });
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'private, max-age=120');
+    res.send(buf);
+  } catch (e) {
+    sendErr(res, e);
+  }
+}
+
+async function postTeacher(req, res) {
+  try {
+    const f = req.files || {};
+    const files = {
+      bachelorDegree: f.bachelorDegree?.[0],
+      masterDegree: f.masterDegree?.[0],
+      phdDegree: f.phdDegree?.[0],
+      idCardFront: f.idCardFront?.[0],
+      idCardBack: f.idCardBack?.[0],
+      avatar: f.avatar?.[0],
+    };
+    const row = await schoolService.createTeacher(req.body, files);
+    res.status(201).json(row);
+  } catch (e) {
+    if (e.code === 'P2002') {
+      const target = e.meta?.target;
+      if (Array.isArray(target) && target.includes('cccd')) {
+        return res.status(400).json({ error: 'Số CCCD đã tồn tại' });
+      }
+      return res.status(400).json({ error: 'Dữ liệu trùng (email hoặc mã)' });
+    }
     sendErr(res, e, 400);
   }
 }
 
 async function patchTeacher(req, res) {
   try {
-    const row = await schoolService.updateTeacher(req.params.id, req.body);
+    const f = req.files || {};
+    const files = {
+      bachelorDegree: f.bachelorDegree?.[0],
+      masterDegree: f.masterDegree?.[0],
+      phdDegree: f.phdDegree?.[0],
+      idCardFront: f.idCardFront?.[0],
+      idCardBack: f.idCardBack?.[0],
+      avatar: f.avatar?.[0],
+    };
+    const row = await schoolService.updateTeacher(req.params.id, req.body, files);
     if (!row) return res.status(404).json({ error: 'Không tìm thấy' });
     res.json(row);
   } catch (e) {
-    if (e.code === 'P2002') return res.status(400).json({ error: 'Email đã tồn tại' });
+    if (e.code === 'P2002') {
+      const target = e.meta?.target;
+      if (Array.isArray(target) && target.includes('cccd')) {
+        return res.status(400).json({ error: 'Số CCCD đã tồn tại' });
+      }
+      return res.status(400).json({ error: 'Email hoặc dữ liệu trùng' });
+    }
     sendErr(res, e, 400);
   }
 }
@@ -144,6 +195,8 @@ async function getMetaClasses(req, res) {
 
 module.exports = {
   getTeachers,
+  postTeacherCheckIn,
+  getTeacherQrPng,
   postTeacher,
   patchTeacher,
   removeTeacher,
