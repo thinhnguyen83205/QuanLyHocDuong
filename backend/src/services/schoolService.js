@@ -127,6 +127,31 @@ async function listTeachers() {
   return filled.map(formatTeacher);
 }
 
+async function getTeacherById(rawId) {
+  const tid = Number(rawId);
+  if (!Number.isInteger(tid) || tid < 1) return null;
+  let t = await prisma.teacher.findUnique({
+    where: { id: tid },
+    include: { subjects: true, homeroomClasses: true, user: true },
+  });
+  if (!t) return null;
+  if (t.teacherCode) {
+    try {
+      const rel = await writeTeacherQrPng(t.id, t.teacherCode);
+      if (!t.qrCodePath) {
+        t = await prisma.teacher.update({
+          where: { id: t.id },
+          data: { qrCodePath: rel },
+          include: { subjects: true, homeroomClasses: true, user: true },
+        });
+      }
+    } catch (e) {
+      console.error('ensureTeacherQr getTeacherById', e);
+    }
+  }
+  return formatTeacher(t);
+}
+
 function parseOptionalDateOnly(raw) {
   if (raw == null || String(raw).trim() === '') return startOfLocalDay();
   const s = String(raw).trim();
@@ -714,6 +739,7 @@ async function metaClassNames() {
 
 module.exports = {
   listTeachers,
+  getTeacherById,
   getTeacherQrPngBuffer,
   getPublicTeacherProfile,
   recordTeacherCheckIn,

@@ -35,6 +35,16 @@ async function getTeacherQrPng(req, res) {
   }
 }
 
+async function getTeacher(req, res) {
+  try {
+    const row = await schoolService.getTeacherById(req.params.id);
+    if (!row) return res.status(404).json({ error: 'Không tìm thấy' });
+    res.json(row);
+  } catch (e) {
+    sendErr(res, e);
+  }
+}
+
 async function postTeacher(req, res) {
   try {
     const f = req.files || {};
@@ -197,6 +207,7 @@ module.exports = {
   getTeachers,
   postTeacherCheckIn,
   getTeacherQrPng,
+  getTeacher,
   postTeacher,
   patchTeacher,
   removeTeacher,

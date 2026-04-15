@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { motion } from "framer-motion";
-import { Plus, Search, Edit, Trash2, Eye, Mail, Phone } from "lucide-react";
+import { Link } from "react-router";
+import { Plus, Search, Edit, Trash2, Eye, Mail, Phone, Printer } from "lucide-react";
 import Modal from "../components/Modal";
 import TeacherForm from "../components/TeacherForm";
 import { Card } from "../components/Card";
@@ -286,6 +287,16 @@ const Teachers = () => {
               </div>
 
               <div className="flex gap-2">
+                <Link
+                  to={`/teachers/${teacher.id}/card`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                  title="In thẻ GV"
+                >
+                  <Printer className="h-4 w-4" />
+                  Thẻ
+                </Link>
                 <MotionButton
                   type="button"
                   variant="secondary"
@@ -418,7 +429,16 @@ const Teachers = () => {
               </div>
             </div>
 
-            <div className="flex justify-end gap-3 border-t border-gray-200 pt-4">
+            <div className="flex flex-wrap justify-end gap-3 border-t border-gray-200 pt-4">
+              <Link
+                to={`/teachers/${viewingTeacher.id}/card`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center rounded-xl border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              >
+                <Printer className="mr-2 h-4 w-4" />
+                In thẻ
+              </Link>
               <MotionButton type="button" variant="secondary" onClick={() => setViewingTeacher(null)}>
                 Đóng
               </MotionButton>

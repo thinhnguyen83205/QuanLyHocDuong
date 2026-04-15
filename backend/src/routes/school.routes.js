@@ -13,6 +13,7 @@ router.post(
 );
 router.get('/teachers', requireAuth, requireRoles('ADMIN', 'TEACHER'), c.getTeachers);
 router.get('/teachers/:id/qr', requireAuth, requireRoles('ADMIN', 'TEACHER'), c.getTeacherQrPng);
+router.get('/teachers/:id', requireAuth, requireRoles('ADMIN', 'TEACHER'), c.getTeacher);
 router.post(
   '/teachers',
   requireAuth,

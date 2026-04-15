@@ -60,6 +60,9 @@ export function headerTitleFromNav(pathname: string, items: SidebarNavItem[]): s
   if (/^\/students\/\d+\/card$/.test(pathname)) {
     return "In thẻ học sinh";
   }
+  if (/^\/teachers\/\d+\/card$/.test(pathname)) {
+    return "In thẻ giáo viên";
+  }
   if (pathname === "/student/profile") {
     return "Hồ sơ học sinh";
   }

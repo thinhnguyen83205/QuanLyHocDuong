@@ -5,6 +5,7 @@ import Dashboard from "./pages/Dashboard";
 import Students from "./pages/Students";
 import StudentCard from "./pages/StudentCard";
 import Teachers from "./pages/Teachers";
+import TeacherCard from "./pages/TeacherCard";
 import Classes from "./pages/Classes";
 import ClassDetail from "./pages/ClassDetail";
 import Subjects from "./pages/Subjects";
@@ -31,6 +32,7 @@ export const router = createBrowserRouter([
       { index: true, Component: Dashboard },
       { path: "students/:id/card", Component: StudentCard },
       { path: "students", Component: Students },
+      { path: "teachers/:id/card", Component: TeacherCard },
       { path: "teachers", Component: Teachers },
       { path: "classes/:id", Component: ClassDetail },
       { path: "classes", Component: Classes },

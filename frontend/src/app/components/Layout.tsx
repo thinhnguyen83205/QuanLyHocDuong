@@ -32,6 +32,7 @@ function isPathAllowed(pathname: string, role: string) {
   if (pathname === "/student/profile") return role === "STUDENT";
   if (pathname.startsWith("/classes/")) return role === "ADMIN" || role === "TEACHER";
   if (pathname.startsWith("/students/") && pathname.endsWith("/card")) return role === "ADMIN" || role === "TEACHER";
+  if (pathname.startsWith("/teachers/") && pathname.endsWith("/card")) return role === "ADMIN" || role === "TEACHER";
   const item = menuItems.find((m) => m.path === pathname);
   if (!item) return true;
   return item.roles.includes(role);
