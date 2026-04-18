@@ -25,8 +25,9 @@ function requireAuth(req, res, next) {
     if (req.user.role === 'STUDENT' && req.user.mustChangePassword) {
       const url = (req.originalUrl || '').split('?')[0];
       const allowed =
-        (req.method === 'POST' && url === '/api/auth/change-password') ||
-        (req.method === 'GET' && url === '/api/students/me');
+        (req.method === 'POST' && url.endsWith('/auth/change-password')) ||
+        (req.method === 'GET' && url.endsWith('/students/me')) ||
+        (req.method === 'GET' && url.endsWith('/auth/me'));
       if (!allowed) {
         return res.status(403).json({
           error: 'Vui lòng đổi mật khẩu trước khi tiếp tục.',

@@ -1,6 +1,6 @@
 # qlHocduong — Frontend
 
-Ứng dụng web **quản lý trường học** (dashboard, học sinh, giáo viên, lớp, môn, thời khóa biểu, điểm, điểm danh). Giao diện tiếng Việt, layout sidebar + header, gọi API backend qua proxy `/api`.
+Ứng dụng web **quản lý trường học** (dashboard, học sinh, giáo viên, lớp, môn, thời khóa biểu, điểm, điểm danh). Giao diện tiếng Việt, layout sidebar + header, gọi API backend qua proxy **`/api/v1`** (alias `/api` trên server).
 
 ## Công nghệ
 
@@ -8,14 +8,14 @@
 - **Vite 6** (`@vitejs/plugin-react`)
 - **React Router 7** (`createBrowserRouter`)
 - **Tailwind CSS 4** (`@tailwindcss/vite`)
-- **Axios** — HTTP client (`src/lib/api.ts`, `baseURL: '/api/'`)
+- **Axios** — HTTP client (`src/lib/api.ts`, `baseURL: '/api/v1/'`, refresh token)
 - **Framer Motion** — animation nhẹ trên một số nút / thẻ
 - **lucide-react** — icon
 
 ## Yêu cầu
 
 - **Node.js** (khuyến nghị LTS)
-- **Backend** chạy tại `http://localhost:3000` (trong `backend/`: `npm run dev` hoặc từ gốc repo `npm run dev:backend`) — Vite proxy chuyển tiếp mọi request `/api/*` sang cổng này.
+- **Backend** chạy tại `http://localhost:3000` (trong `backend/`: `npm run dev` hoặc từ gốc repo `npm run dev:backend`) — Vite proxy chuyển tiếp mọi request bắt đầu bằng `/api` (gồm `/api/v1/...`) sang cổng này.
 
 ## Cài đặt
 
@@ -63,7 +63,7 @@ Trong `vite.config.ts`, mọi đường dẫn bắt đầu bằng `/api` đượ
 
 `http://localhost:3000`
 
-Ví dụ: `GET /api/classes` → `http://localhost:3000/api/classes`.
+Ví dụ: `GET /api/v1/classes` → `http://localhost:3000/api/v1/classes`.
 
 Đổi cổng backend thì sửa `server.proxy['/api'].target` trong `vite.config.ts`.
 

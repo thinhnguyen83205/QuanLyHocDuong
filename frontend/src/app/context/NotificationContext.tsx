@@ -87,7 +87,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     const logged = localStorage.getItem("isLoggedIn") === "true";
     const token = localStorage.getItem("accessToken");
     const role = localStorage.getItem("userRole") || "";
-    if (!logged || !token || role !== "STUDENT") {
+    if (!logged || !token) {
       return undefined;
     }
 
@@ -104,18 +104,38 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       setUnreadCount((c) => c + 1);
     };
 
+    const onExportReady = (p: { jobId?: string }) => {
+      window.dispatchEvent(new CustomEvent("qlh:export-ready", { detail: p }));
+    };
+    const onExportFailed = (p: unknown) => {
+      window.dispatchEvent(new CustomEvent("qlh:export-failed", { detail: p }));
+    };
+    const onGradeAppeal = () => {
+      window.dispatchEvent(new CustomEvent("qlh:grade-appeal"));
+    };
+
     sock.on("connect", onConnect);
     sock.on("disconnect", onDisconnect);
-    sock.on("notification:new", onNew);
+    sock.on("export:ready", onExportReady);
+    sock.on("export:failed", onExportFailed);
+    sock.on("grade-appeal:new", onGradeAppeal);
+    sock.on("grade-appeal:updated", onGradeAppeal);
+    if (role === "STUDENT") {
+      sock.on("notification:new", onNew);
+    }
 
     void (async () => {
-      await refresh();
+      if (role === "STUDENT") await refresh();
       sock.connect();
     })();
 
     return () => {
       sock.off("connect", onConnect);
       sock.off("disconnect", onDisconnect);
+      sock.off("export:ready", onExportReady);
+      sock.off("export:failed", onExportFailed);
+      sock.off("grade-appeal:new", onGradeAppeal);
+      sock.off("grade-appeal:updated", onGradeAppeal);
       sock.off("notification:new", onNew);
       disconnectNotificationSocket();
       setSocketConnected(false);

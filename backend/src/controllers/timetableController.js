@@ -14,4 +14,29 @@ async function getStudentTimetable(req, res) {
   }
 }
 
-module.exports = { getStudentTimetable };
+async function getTimetables(req, res) {
+  try {
+    const rows = await schoolService.listTimetables({
+      academicYear: req.query.academicYear,
+      teacherId: req.query.teacherId,
+      classId: req.query.classId,
+    });
+    res.json(rows);
+  } catch (e) {
+    sendErr(res, e, 400);
+  }
+}
+
+async function postTimetable(req, res) {
+  try {
+    const row = await schoolService.createTimetable(req.body || {});
+    res.status(201).json(row);
+  } catch (e) {
+    if (e.code === 'P2002') {
+      return res.status(409).json({ error: 'Timetable conflict: trùng slot lớp hoặc giáo viên' });
+    }
+    sendErr(res, e, 400);
+  }
+}
+
+module.exports = { getStudentTimetable, getTimetables, postTimetable };

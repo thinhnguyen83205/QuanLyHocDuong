@@ -6,6 +6,19 @@ const listStudents = asyncHandler(async (req, res) => {
   res.json(data);
 });
 
+const listStudentsByYear = asyncHandler(async (req, res) => {
+  const data = await studentService.listStudentsByAcademicYear({
+    academicYear: req.query.academicYear,
+    className: req.query.className,
+  });
+  res.json(data);
+});
+
+const upsertStudentYearRecord = asyncHandler(async (req, res) => {
+  const row = await studentService.upsertStudentRecord(req.body || {});
+  res.status(201).json(row);
+});
+
 const getStudent = asyncHandler(async (req, res) => {
   const row = await studentService.getStudentById(req.params.id);
   if (!row) {
@@ -77,6 +90,8 @@ const importStudentsExcel = asyncHandler(async (req, res) => {
 
 module.exports = {
   listStudents,
+  listStudentsByYear,
+  upsertStudentYearRecord,
   getStudent,
   getMyStudentProfile,
   createStudent,

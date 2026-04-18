@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 import { School, Mail, Lock, Eye, EyeOff, IdCard } from "lucide-react";
 import { MotionButton } from "../components/MotionButton";
 import axios from "axios";
-import { api } from "../../lib/api";
+import { api, readApiErrorMessage } from "../../lib/api";
 import { saveSessionFromToken } from "../../lib/session";
 
 type LoginMode = "staff" | "student";
@@ -28,6 +28,10 @@ const Login = () => {
   const demoStaff = [
     { email: "admin@school.edu.vn", password: "admin123", role: "ADMIN", name: "Quản trị viên" },
     { email: "teacher@school.edu.vn", password: "teacher123", role: "TEACHER", name: "Nguyễn Văn An" },
+    { email: "parent@school.edu.vn", password: "parent123", role: "PARENT", name: "Phụ huynh (demo)" },
+    { email: "bgh@school.edu.vn", password: "office123", role: "BGH", name: "Ban giám hiệu (demo)" },
+    { email: "accountant@school.edu.vn", password: "office123", role: "ACCOUNTANT", name: "Kế toán (demo)" },
+    { email: "staff@school.edu.vn", password: "office123", role: "STAFF", name: "Văn phòng (demo)" },
   ];
   const demoStudent = {
     studentCode: "HS26CNTT0001",
@@ -40,6 +44,10 @@ const Login = () => {
     e.preventDefault();
     setError("");
 
+    const staffId = formData.email.trim();
+    const staffLogin =
+      staffId.includes("@") ? staffId.toLowerCase() : staffId;
+
     const payload =
       mode === "student"
         ? {
@@ -47,31 +55,47 @@ const Login = () => {
             password: formData.password,
           }
         : {
-            email: formData.email.trim(),
+            identifier: staffLogin,
+            email: staffLogin,
             password: formData.password,
           };
 
     try {
       const { data } = await api.post<{
-        ok: boolean;
+        ok?: boolean;
         userId?: number;
         role: string;
         name: string;
         email?: string;
         token?: string;
+        accessToken?: string;
+        refreshToken?: string;
         studentCode?: string | null;
       }>("auth/login", payload);
-      if (data?.ok) {
+      const accessCandidate = data?.accessToken || data?.token;
+      const loginOk =
+        Boolean(data?.ok) ||
+        Boolean(accessCandidate && data?.role);
+      if (loginOk && data && data.role) {
         localStorage.setItem("isLoggedIn", "true");
         localStorage.setItem("userRole", data.role);
         localStorage.setItem("userName", data.name);
-        localStorage.setItem("userEmail", data.email || (mode === "staff" ? formData.email.trim() : ""));
-        if (data.token) {
-          localStorage.setItem("accessToken", data.token);
-          saveSessionFromToken(data.token);
+        localStorage.setItem(
+          "userEmail",
+          data.email || (mode === "staff" ? staffId : ""),
+        );
+        const access = accessCandidate;
+        if (access) {
+          localStorage.setItem("accessToken", access);
+          saveSessionFromToken(access);
         } else {
           localStorage.removeItem("accessToken");
           saveSessionFromToken(undefined);
+        }
+        if (data.refreshToken) {
+          localStorage.setItem("refreshToken", data.refreshToken);
+        } else {
+          localStorage.removeItem("refreshToken");
         }
         if (data.userId != null) {
           localStorage.setItem("userId", String(data.userId));
@@ -83,25 +107,23 @@ const Login = () => {
         } else {
           localStorage.removeItem("studentCode");
         }
-        navigate("/");
+        navigate(data.role === "PARENT" ? "/parent" : "/");
         return;
       }
     } catch (err) {
+      const apiMsg = readApiErrorMessage(err);
       if (axios.isAxiosError(err) && err.response?.status === 401) {
-        const msg = (err.response.data as { error?: string })?.error;
-        setError(msg || "Thông tin đăng nhập không đúng");
+        setError(apiMsg || "Thông tin đăng nhập không đúng");
         return;
       }
       if (axios.isAxiosError(err) && err.response?.status === 403) {
-        const msg = (err.response.data as { error?: string })?.error;
-        setError(msg || "Không được phép đăng nhập theo cách này");
+        setError(apiMsg || "Không được phép đăng nhập theo cách này");
         return;
       }
       if (axios.isAxiosError(err) && (err.code === "ERR_NETWORK" || err.message === "Network Error")) {
         /* fallback demo */
       } else if (axios.isAxiosError(err)) {
-        const msg = (err.response?.data as { error?: string } | undefined)?.error;
-        setError(msg || "Đăng nhập thất bại — kiểm tra backend.");
+        setError(apiMsg || "Đăng nhập thất bại — kiểm tra backend đang chạy (port 3000) và đã migrate/seed.");
         return;
       }
     }
@@ -119,7 +141,7 @@ const Login = () => {
         saveSessionFromToken(undefined);
         localStorage.removeItem("userId");
         localStorage.removeItem("studentCode");
-        navigate("/");
+        navigate(account.role === "PARENT" ? "/parent" : "/");
         return;
       }
     } else {
@@ -210,16 +232,16 @@ const Login = () => {
 
               {mode === "staff" ? (
                 <div>
-                  <label className="mb-2 block text-sm font-medium text-gray-700">Email</label>
+                  <label className="mb-2 block text-sm font-medium text-gray-700">Email hoặc mã giáo viên</label>
                   <div className="relative">
                     <Mail className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
                     <input
-                      type="email"
+                      type="text"
                       autoComplete="username"
                       value={formData.email}
                       onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                       className="w-full rounded-xl border border-gray-200 py-3 pl-11 pr-4 outline-none transition-all focus:border-primary/40 focus:ring-2 focus:ring-primary/25"
-                      placeholder="your.email@school.edu.vn"
+                      placeholder="Email (admin / GV / phụ huynh) hoặc mã GV"
                       required
                     />
                   </div>
@@ -276,7 +298,12 @@ const Login = () => {
             </form>
 
             <div className="mt-8 border-t border-gray-200 pt-6">
-              <p className="mb-4 text-center text-sm text-gray-600">Demo nhanh (điền form)</p>
+              <p className="mb-2 text-center text-sm text-gray-600">Demo nhanh (điền form)</p>
+              <p className="mb-4 text-center text-xs text-gray-500">
+                Mật khẩu demo chỉ khớp sau khi đã chạy seed DB:{" "}
+                <code className="rounded bg-gray-100 px-1 py-0.5 text-[11px]">npm run db:seed</code>{" "}
+                (thư mục gốc project). Không seed thì API báo sai tài khoản/mật khẩu.
+              </p>
               <div className="space-y-2">
                 {demoStaff.map((account, index) => (
                   <motion.button

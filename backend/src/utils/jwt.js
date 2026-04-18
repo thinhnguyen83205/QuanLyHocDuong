@@ -1,7 +1,8 @@
 const jwt = require('jsonwebtoken');
 
 const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
-const EXPIRES_IN = '20m';
+/** Access token TTL — đặc tả 15 phút */
+const EXPIRES_IN = process.env.JWT_EXPIRES_IN || '15m';
 
 /**
  * @param {{ id: number, email?: string, role: string | { name: string } }} user

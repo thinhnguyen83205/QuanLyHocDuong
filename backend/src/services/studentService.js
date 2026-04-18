@@ -68,6 +68,49 @@ function parseId(id) {
   return n;
 }
 
+function normalizeAcademicYear(raw) {
+  const v = String(raw || '').trim();
+  const m = /^(\d{4})\s*[-/]\s*(\d{4})$/.exec(v);
+  if (!m) {
+    throw new AppError('academicYear phải theo định dạng YYYY-YYYY', 400);
+  }
+  const start = Number(m[1]);
+  const end = Number(m[2]);
+  if (end !== start + 1) {
+    throw new AppError('academicYear không hợp lệ (ví dụ: 2025-2026)', 400);
+  }
+  return `${start}-${end}`;
+}
+
+function normalizeSubjectScores(raw) {
+  if (raw == null || raw === '') return null;
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw;
+  }
+  const text = String(raw).trim();
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed;
+    }
+  } catch {
+    // fallback parse: "Toán:8.5, Văn:7.8"
+  }
+  const out = {};
+  const chunks = text.split(',').map((x) => x.trim()).filter(Boolean);
+  for (const item of chunks) {
+    const idx = item.indexOf(':');
+    if (idx < 1) continue;
+    const name = item.slice(0, idx).trim();
+    const scoreRaw = item.slice(idx + 1).trim();
+    if (!name) continue;
+    const score = Number(scoreRaw);
+    out[name] = Number.isFinite(score) ? score : scoreRaw;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 function normalizeHeaderKey(h) {
   return String(h ?? '')
     .trim()
@@ -178,7 +221,7 @@ async function getStudentQrPngBuffer(id) {
 async function createStudent(body) {
   const role = await prisma.role.findUnique({ where: { name: 'STUDENT' } });
   if (!role) {
-    throw new AppError('Role STUDENT missing — run seed', 500);
+    throw new AppError('Thiếu role STUDENT — hãy chạy seed dữ liệu', 500);
   }
 
   const cls = await prisma.class.findFirst({ where: { name: body.className } });
@@ -246,7 +289,7 @@ async function createStudent(body) {
 async function createStudentWithProfile(body, files) {
   const role = await prisma.role.findUnique({ where: { name: 'STUDENT' } });
   if (!role) {
-    throw new AppError('Role STUDENT missing — run seed', 500);
+    throw new AppError('Thiếu role STUDENT — hãy chạy seed dữ liệu', 500);
   }
 
   const requiredFiles = [
@@ -374,7 +417,7 @@ async function importStudentsFromBuffer(buffer) {
 
   const role = await prisma.role.findUnique({ where: { name: 'STUDENT' } });
   if (!role) {
-    throw new AppError('Role STUDENT missing — run seed', 500);
+    throw new AppError('Thiếu role STUDENT — hãy chạy seed dữ liệu', 500);
   }
 
   const created = [];
@@ -551,6 +594,96 @@ async function deleteStudent(id) {
   return true;
 }
 
+async function listStudentsByAcademicYear(filters = {}) {
+  const academicYear = normalizeAcademicYear(filters.academicYear);
+  const className = filters.className != null ? String(filters.className).trim() : '';
+  const where = {
+    ...(className ? { class: { name: className } } : {}),
+  };
+  const rows = await prisma.student.findMany({
+    where,
+    include: {
+      class: true,
+      records: {
+        where: { academicYear },
+        take: 1,
+        orderBy: { id: 'desc' },
+      },
+    },
+    orderBy: [{ class: { name: 'asc' } }, { name: 'asc' }],
+  });
+
+  return rows.map((s) => {
+    const r = s.records[0] || null;
+    return {
+      studentId: s.id,
+      studentCode: s.studentCode,
+      fullName: s.name,
+      className: s.class?.name || '',
+      classId: s.classId || null,
+      academicYear,
+      conduct: r?.conduct || null,
+      gpa: r?.gpa ?? null,
+      absenceCount: r?.absenceCount ?? 0,
+      subjectScores: r?.subjectScores ?? null,
+      achievement8Week: r?.achievement8Week || null,
+      achievementMidterm: r?.achievementMidterm || null,
+      achievementFinal: r?.achievementFinal || null,
+      recordId: r?.id || null,
+    };
+  });
+}
+
+async function upsertStudentRecord(body) {
+  const studentId = parseId(body.studentId);
+  const academicYear = normalizeAcademicYear(body.academicYear);
+  const student = await prisma.student.findUnique({
+    where: { id: studentId },
+    select: { id: true, classId: true },
+  });
+  if (!student) {
+    throw new AppError('Không tìm thấy học sinh', 404);
+  }
+  if (!student.classId) {
+    throw new AppError('Học sinh chưa có lớp', 400);
+  }
+
+  const absenceCountNum = Number(body.absenceCount ?? 0);
+  const gpaNum = body.gpa == null || body.gpa === '' ? null : Number(body.gpa);
+  const row = await prisma.studentRecord.upsert({
+    where: {
+      studentId_academicYear: {
+        studentId,
+        academicYear,
+      },
+    },
+    create: {
+      studentId,
+      academicYear,
+      classId: student.classId,
+      conduct: body.conduct != null ? String(body.conduct).trim() : null,
+      gpa: Number.isFinite(gpaNum) ? gpaNum : null,
+      absenceCount: Number.isFinite(absenceCountNum) ? Math.max(0, Math.trunc(absenceCountNum)) : 0,
+      subjectScores: normalizeSubjectScores(body.subjectScores),
+      achievement8Week: body.achievement8Week != null ? String(body.achievement8Week).trim() : null,
+      achievementMidterm: body.achievementMidterm != null ? String(body.achievementMidterm).trim() : null,
+      achievementFinal: body.achievementFinal != null ? String(body.achievementFinal).trim() : null,
+    },
+    update: {
+      classId: student.classId,
+      conduct: body.conduct != null ? String(body.conduct).trim() : null,
+      gpa: Number.isFinite(gpaNum) ? gpaNum : null,
+      absenceCount: Number.isFinite(absenceCountNum) ? Math.max(0, Math.trunc(absenceCountNum)) : 0,
+      subjectScores: normalizeSubjectScores(body.subjectScores),
+      achievement8Week: body.achievement8Week != null ? String(body.achievement8Week).trim() : null,
+      achievementMidterm: body.achievementMidterm != null ? String(body.achievementMidterm).trim() : null,
+      achievementFinal: body.achievementFinal != null ? String(body.achievementFinal).trim() : null,
+    },
+  });
+
+  return row;
+}
+
 module.exports = {
   listStudents,
   getStudentById,
@@ -561,4 +694,6 @@ module.exports = {
   importStudentsFromBuffer,
   updateStudent,
   deleteStudent,
+  listStudentsByAcademicYear,
+  upsertStudentRecord,
 };

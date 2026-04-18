@@ -10,6 +10,8 @@ const prisma = new PrismaClient();
 
 async function main() {
   const adminHash = await hashPassword('admin123');
+  /** Giáo viên demo đầu — khớp nút "Demo nhanh" trên trang đăng nhập (teacher123). Các GV khác vẫn đăng nhập bằng số CCCD. */
+  const teacherDemoAccountHash = await hashPassword('teacher123');
   const studentHash = await hashPassword('student123');
   const demoStudentEmail = 'student@school.edu.vn';
   const legacyDemoStudentEmail = 'student.@school.edu.vn';
@@ -30,6 +32,26 @@ async function main() {
     where: { name: 'STUDENT' },
     update: {},
     create: { name: 'STUDENT' },
+  });
+  const roleParent = await prisma.role.upsert({
+    where: { name: 'PARENT' },
+    update: {},
+    create: { name: 'PARENT' },
+  });
+  const roleBgh = await prisma.role.upsert({
+    where: { name: 'BGH' },
+    update: {},
+    create: { name: 'BGH' },
+  });
+  const roleAccountant = await prisma.role.upsert({
+    where: { name: 'ACCOUNTANT' },
+    update: {},
+    create: { name: 'ACCOUNTANT' },
+  });
+  const roleStaff = await prisma.role.upsert({
+    where: { name: 'STAFF' },
+    update: {},
+    create: { name: 'STAFF' },
   });
 
   await prisma.user.upsert({
@@ -91,11 +113,12 @@ async function main() {
 
   const teachers = [];
   for (const t of teacherDefs) {
-    const cccdHash = await hashPassword(t.cccd);
+    const passHash =
+      t.email === 'teacher@school.edu.vn' ? teacherDemoAccountHash : await hashPassword(t.cccd);
     const user = await prisma.user.upsert({
       where: { email: t.email },
-      update: { password: cccdHash, roleId: roleTeacher.id, mustChangePassword: true },
-      create: { email: t.email, password: cccdHash, roleId: roleTeacher.id, mustChangePassword: true },
+      update: { password: passHash, roleId: roleTeacher.id, mustChangePassword: true },
+      create: { email: t.email, password: passHash, roleId: roleTeacher.id, mustChangePassword: true },
     });
     const existingRow = await prisma.teacher.findUnique({
       where: { userId: user.id },
@@ -410,6 +433,51 @@ async function main() {
   });
   const stu2 = await prisma.student.findFirst({
     where: { user: { email: 'tranthibinh@student.edu.vn' } },
+  });
+
+  const parentHash = await hashPassword('parent123');
+  const parentUser = await prisma.user.upsert({
+    where: { email: 'parent@school.edu.vn' },
+    update: { password: parentHash, roleId: roleParent.id },
+    create: { email: 'parent@school.edu.vn', password: parentHash, roleId: roleParent.id },
+  });
+  const demoParent = await prisma.parent.upsert({
+    where: { userId: parentUser.id },
+    update: { fullName: 'Phụ huynh (demo)', phone: '0900000001' },
+    create: {
+      userId: parentUser.id,
+      fullName: 'Phụ huynh (demo)',
+      phone: '0900000001',
+    },
+  });
+  if (stu1) {
+    await prisma.parentStudent.upsert({
+      where: { parentId_studentId: { parentId: demoParent.id, studentId: stu1.id } },
+      update: { relation: 'Phụ huynh' },
+      create: {
+        parentId: demoParent.id,
+        studentId: stu1.id,
+        relation: 'Phụ huynh',
+        isPrimary: true,
+      },
+    });
+  }
+
+  const officeHash = await hashPassword('office123');
+  await prisma.user.upsert({
+    where: { email: 'bgh@school.edu.vn' },
+    update: { password: officeHash, roleId: roleBgh.id },
+    create: { email: 'bgh@school.edu.vn', password: officeHash, roleId: roleBgh.id },
+  });
+  await prisma.user.upsert({
+    where: { email: 'accountant@school.edu.vn' },
+    update: { password: officeHash, roleId: roleAccountant.id },
+    create: { email: 'accountant@school.edu.vn', password: officeHash, roleId: roleAccountant.id },
+  });
+  await prisma.user.upsert({
+    where: { email: 'staff@school.edu.vn' },
+    update: { password: officeHash, roleId: roleStaff.id },
+    create: { email: 'staff@school.edu.vn', password: officeHash, roleId: roleStaff.id },
   });
   const subjVan = await prisma.subject.findFirst({ where: { name: 'Văn' } });
   const subjAnh = await prisma.subject.findFirst({ where: { name: 'Tiếng Anh' } });

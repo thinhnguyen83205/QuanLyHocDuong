@@ -1,6 +1,7 @@
 const prisma = require('../lib/prisma');
 const { hashPassword } = require('../utils/password');
 const { AppError } = require('../errors/AppError');
+const refreshTokenService = require('./refreshTokenService');
 
 async function resetStudentPassword({ studentId, newPassword }) {
   const sid = Number(studentId);
@@ -28,6 +29,7 @@ async function resetStudentPassword({ studentId, newPassword }) {
     where: { id: student.userId },
     data: { password: hash },
   });
+  await refreshTokenService.revokeAllForUser(student.userId);
   return { ok: true };
 }
 

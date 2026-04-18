@@ -17,16 +17,25 @@ function statusFromApi(s) {
   const v = String(s || '').toLowerCase();
   if (v === 'present') return 'PRESENT';
   if (v === 'absent') return 'ABSENT';
+  if (v === 'absent_permit' || v === 'absent-permit') return 'ABSENT_PERMIT';
   return null;
 }
 
 function statusToApi(e) {
-  return e === 'PRESENT' ? 'present' : 'absent';
+  if (e === 'PRESENT') return 'present';
+  if (e === 'ABSENT_PERMIT') return 'absent_permit';
+  return 'absent';
 }
 
-function markedByDisplayName(user) {
-  if (!user) return null;
-  return user.teacher?.name || user.email || `User #${user.id}`;
+async function resolveTeacherByUserId(userId) {
+  const teacher = await prisma.teacher.findUnique({
+    where: { userId },
+    select: { id: true, name: true },
+  });
+  if (!teacher) {
+    throw new AppError('Không tìm thấy hồ sơ giáo viên cho tài khoản hiện tại', 403);
+  }
+  return teacher;
 }
 
 function todayUtcDateString() {
@@ -68,6 +77,7 @@ async function listAttendanceByClassAndDate(classId, dateStr) {
       totalStudents: 0,
       presentCount: 0,
       absentCount: 0,
+      absentPermitCount: 0,
       unmarkedCount: 0,
       rows: [],
     };
@@ -75,15 +85,15 @@ async function listAttendanceByClassAndDate(classId, dateStr) {
 
   const attendances = await prisma.attendance.findMany({
     where: {
+      classId: cid,
       studentId: { in: studentIds },
       date: resolvedDate,
     },
     include: {
-      markedBy: {
+      createdByTeacher: {
         select: {
           id: true,
-          email: true,
-          teacher: { select: { name: true } },
+          name: true,
         },
       },
     },
@@ -97,16 +107,19 @@ async function listAttendanceByClassAndDate(classId, dateStr) {
       studentId: s.id,
       studentName: s.name,
       status: att ? statusToApi(att.status) : null,
-      markedByName: att ? markedByDisplayName(att.markedBy) : null,
-      markedAt: att?.markedAt ? att.markedAt.toISOString() : null,
+      createdByName: att?.createdByTeacher?.name || null,
+      createdAt: att?.createdAt ? att.createdAt.toISOString() : null,
+      reason: att?.reason || null,
     };
   });
 
   let presentCount = 0;
   let absentCount = 0;
+  let absentPermitCount = 0;
   let unmarkedCount = 0;
   for (const r of rows) {
     if (r.status === 'present') presentCount += 1;
+    else if (r.status === 'absent_permit') absentPermitCount += 1;
     else if (r.status === 'absent') absentCount += 1;
     else unmarkedCount += 1;
   }
@@ -117,87 +130,130 @@ async function listAttendanceByClassAndDate(classId, dateStr) {
     totalStudents: rows.length,
     presentCount,
     absentCount,
+    absentPermitCount,
     unmarkedCount,
     rows,
   };
 }
 
 /**
- * @param {{ studentId: number, date: string, status: string }} body
- * @param {number} markedByUserId — user đang đăng nhập (TEACHER), từ middleware
+ * @param {{ studentId: number, classId: number, date: string, status: string, reason?: string }} body
+ * @param {number} actorUserId — user đang đăng nhập (TEACHER), từ middleware
  */
-async function upsertAttendance(body, markedByUserId) {
+async function createAttendance(body, actorUserId) {
   const studentId = Number(body.studentId);
   if (!Number.isInteger(studentId) || studentId < 1) {
     throw new AppError('studentId không hợp lệ', 400);
   }
 
-  const uid = Number(markedByUserId);
+  const classId = Number(body.classId);
+  if (!Number.isInteger(classId) || classId < 1) {
+    throw new AppError('classId không hợp lệ', 400);
+  }
+
+  const uid = Number(actorUserId);
   if (!Number.isInteger(uid) || uid < 1) {
     throw new AppError('Người dùng không hợp lệ', 400);
   }
 
   const status = statusFromApi(body.status);
   if (!status) {
-    throw new AppError('status phải là "present" hoặc "absent"', 400);
+    throw new AppError('status phải là "present", "absent" hoặc "absent_permit"', 400);
+  }
+  if (status === 'ABSENT_PERMIT') {
+    const rs = typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (rs.length < 2) {
+      throw new AppError('Nghỉ có phép cần ghi rõ lý do (reason)', 400);
+    }
   }
 
   const date = parseDateOnly(body.date);
 
-  const student = await prisma.student.findUnique({ where: { id: studentId } });
+  const [student, cls, teacher] = await Promise.all([
+    prisma.student.findUnique({ where: { id: studentId } }),
+    prisma.class.findUnique({ where: { id: classId }, select: { id: true } }),
+    resolveTeacherByUserId(uid),
+  ]);
+
   if (!student) {
     throw new AppError('Không tìm thấy học sinh', 404);
   }
+  if (!cls) {
+    throw new AppError('Không tìm thấy lớp', 404);
+  }
+  if (student.classId !== classId) {
+    throw new AppError('Học sinh không thuộc lớp đã chọn', 400);
+  }
 
-  const now = new Date();
-
-  const row = await prisma.attendance.upsert({
+  const existed = await prisma.attendance.findUnique({
     where: {
       studentId_date: { studentId, date },
     },
+    select: { id: true },
+  });
+  if (existed) {
+    throw new AppError('Điểm danh đã tồn tại, không thể sửa bản ghi này.', 409);
+  }
+
+  const row = await prisma.attendance.create({
     create: {
       studentId,
+      classId,
       date,
       status,
-      markedByUserId: uid,
-      markedAt: now,
-    },
-    update: {
-      status,
-      markedByUserId: uid,
-      markedAt: now,
+      createdByTeacherId: teacher.id,
+      reason: typeof body.reason === 'string' && body.reason.trim() !== '' ? body.reason.trim() : null,
     },
   });
 
   const full = await prisma.attendance.findUnique({
     where: { id: row.id },
     include: {
-      markedBy: {
+      createdByTeacher: {
         select: {
           id: true,
-          email: true,
-          teacher: { select: { name: true } },
+          name: true,
         },
       },
     },
   });
 
-  return {
+  const out = {
     id: row.id,
     studentId: row.studentId,
+    classId: row.classId,
     date: row.date.toISOString().slice(0, 10),
     status: statusToApi(row.status),
-    markedByName: full ? markedByDisplayName(full.markedBy) : null,
-    markedAt: full?.markedAt ? full.markedAt.toISOString() : null,
+    reason: row.reason,
+    createdBy: row.createdByTeacherId,
+    createdByName: full?.createdByTeacher?.name || null,
+    createdAt: row.createdAt.toISOString(),
   };
+
+  try {
+    const { getIo } = require('../socket');
+    const io = getIo();
+    if (io) {
+      io.to(`class:${row.classId}`).emit('attendance:updated', {
+        classId: row.classId,
+        studentId: row.studentId,
+        date: out.date,
+        status: out.status,
+      });
+    }
+  } catch {
+    /* ignore */
+  }
+
+  return out;
 }
 
 /**
  * Quét QR / nhập mã học sinh → điểm danh có mặt.
  * @param {{ studentCode: string, date?: string }} body
- * @param {number} markedByUserId
+ * @param {number} actorUserId
  */
-async function markPresentByStudentCode(body, markedByUserId) {
+async function markPresentByStudentCode(body, actorUserId) {
   const code = normalizeStudentCode(body?.studentCode);
   if (!code) {
     throw new AppError('Thiếu mã học sinh', 400);
@@ -210,16 +266,21 @@ async function markPresentByStudentCode(body, markedByUserId) {
   if (!student) {
     throw new AppError('Không tìm thấy học sinh với mã này', 404);
   }
+  if (!student.classId) {
+    throw new AppError('Học sinh chưa được gán lớp', 400);
+  }
 
   const dateStr = body?.date && String(body.date).trim() !== '' ? String(body.date) : todayUtcDateString();
 
-  const row = await upsertAttendance(
+  const row = await createAttendance(
     {
       studentId: student.id,
+      classId: student.classId,
       date: dateStr,
       status: 'present',
+      reason: body?.reason,
     },
-    markedByUserId,
+    actorUserId,
   );
 
   return {
@@ -231,7 +292,7 @@ async function markPresentByStudentCode(body, markedByUserId) {
 
 module.exports = {
   listAttendanceByClassAndDate,
-  upsertAttendance,
+  createAttendance,
   markPresentByStudentCode,
   parseDateOnly,
   todayUtcDateString,

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type FormEvent, type ChangeEvent } from "react";
+import { useState, useEffect, useRef, useMemo, type FormEvent, type ChangeEvent } from "react";
 import { api } from "../../lib/api";
 import { MotionButton } from "./MotionButton";
 
@@ -24,11 +24,12 @@ interface Teacher {
 
 interface TeacherFormProps {
   teacher: Teacher | null;
+  subjectOptions?: string[];
   onSave: (data: Partial<Teacher> | FormData) => void;
   onCancel: () => void;
 }
 
-const TeacherForm = ({ teacher, onSave, onCancel }: TeacherFormProps) => {
+const TeacherForm = ({ teacher, subjectOptions = [], onSave, onCancel }: TeacherFormProps) => {
   const [formData, setFormData] = useState({
     name: teacher?.name || "",
     email: teacher?.email || "",
@@ -135,7 +136,7 @@ const TeacherForm = ({ teacher, onSave, onCancel }: TeacherFormProps) => {
     };
   }, [files]);
 
-  const subjects = [
+  const defaultSubjects = [
     "Toán",
     "Văn",
     "Tiếng Anh",
@@ -148,6 +149,10 @@ const TeacherForm = ({ teacher, onSave, onCancel }: TeacherFormProps) => {
     "Tin học",
     "Thể dục",
   ];
+  const subjects = useMemo(() => {
+    const merged = [...defaultSubjects, ...subjectOptions, formData.subject, formData.departmentSubject].filter(Boolean);
+    return Array.from(new Set(merged.map((s) => String(s).trim()).filter(Boolean)));
+  }, [subjectOptions, formData.subject, formData.departmentSubject]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();

@@ -38,9 +38,10 @@ interface ClassStudentsResponse {
 interface AttendanceRow {
   studentId: number;
   studentName: string;
-  status: "present" | "absent" | null;
+  status: "present" | "absent" | "absent_permit" | null;
   markedByName?: string | null;
   markedAt?: string | null;
+  reason?: string | null;
 }
 
 interface AttendanceResponse {
@@ -49,8 +50,9 @@ interface AttendanceResponse {
   totalStudents: number;
   presentCount: number;
   absentCount: number;
+  absentPermitCount?: number;
   unmarkedCount: number;
-  rows: AttendanceRow[];
+  rows: (AttendanceRow & { createdByName?: string | null; createdAt?: string | null })[];
 }
 
 const ClassDetail = () => {
@@ -72,6 +74,10 @@ const ClassDetail = () => {
   const [classNotifications, setClassNotifications] = useState<NotificationItem[]>([]);
   const isTeacher = userRole === "TEACHER";
   const isAdmin = userRole === "ADMIN";
+  const isLeadership = userRole === "ADMIN" || userRole === "BGH";
+  const staffReadClass =
+    userRole === "ADMIN" || userRole === "BGH" || userRole === "STAFF" || userRole === "ACCOUNTANT";
+  const canSendClassNotification = userRole === "TEACHER" || userRole === "ADMIN" || userRole === "BGH";
 
   useEffect(() => {
     setUserRole(localStorage.getItem("userRole") || "");
@@ -156,7 +162,7 @@ const ClassDetail = () => {
   }, [classId, date]);
 
   useEffect(() => {
-    if ((!isTeacher && !isAdmin) || !Number.isFinite(classId) || demoLoginNoToken) return;
+    if ((!isTeacher && !staffReadClass) || !Number.isFinite(classId) || demoLoginNoToken) return;
     let cancelled = false;
     api
       .get<NotificationItem[]>("notifications", { params: { classId } })
@@ -169,7 +175,7 @@ const ClassDetail = () => {
     return () => {
       cancelled = true;
     };
-  }, [classId, isTeacher, isAdmin, demoLoginNoToken]);
+  }, [classId, isTeacher, staffReadClass, demoLoginNoToken]);
 
   const sendClassNotification = async () => {
     if (!Number.isFinite(classId) || !notifyTitle.trim() || !notifyBody.trim()) return;
@@ -196,13 +202,20 @@ const ClassDetail = () => {
     if (!students?.length) return [];
     const metaById = new Map<
       number,
-      { status: AttendanceRow["status"]; markedByName?: string | null; markedAt?: string | null }
+      {
+        status: AttendanceRow["status"];
+        markedByName?: string | null;
+        markedAt?: string | null;
+        reason?: string | null;
+      }
     >();
     for (const r of attendance?.rows ?? []) {
+      const apiRow = r as AttendanceRow & { createdByName?: string | null; createdAt?: string | null };
       metaById.set(r.studentId, {
         status: r.status,
-        markedByName: r.markedByName,
-        markedAt: r.markedAt,
+        markedByName: apiRow.createdByName ?? r.markedByName ?? null,
+        markedAt: apiRow.createdAt ?? r.markedAt ?? null,
+        reason: r.reason ?? null,
       });
     }
     return students.map((s) => {
@@ -213,26 +226,38 @@ const ClassDetail = () => {
         status: m?.status ?? null,
         markedByName: m?.markedByName ?? null,
         markedAt: m?.markedAt ?? null,
+        reason: m?.reason ?? null,
       };
     });
   }, [classPayload, attendance]);
 
-  const { present, absent, unmarked } = useMemo(() => {
+  const { present, absent, absentPermit, unmarked } = useMemo(() => {
     let p = 0;
     let a = 0;
+    let ap = 0;
     let u = 0;
     for (const r of rows) {
       if (r.status === "present") p += 1;
+      else if (r.status === "absent_permit") ap += 1;
       else if (r.status === "absent") a += 1;
       else u += 1;
     }
-    return { present: p, absent: a, unmarked: u };
+    return { present: p, absent: a, absentPermit: ap, unmarked: u };
   }, [rows]);
 
-  const setStatus = async (studentId: number, status: "present" | "absent") => {
+  const setStatus = async (studentId: number, status: "present" | "absent" | "absent_permit") => {
     setSavingId(studentId);
     try {
-      await api.post("attendance", { studentId, date, status });
+      let reason: string | undefined;
+      if (status === "absent_permit") {
+        const r = window.prompt("Lý do nghỉ có phép (bắt buộc):", "Có phép");
+        if (!r || r.trim().length < 2) {
+          alert("Cần lý do tối thiểu 2 ký tự.");
+          return;
+        }
+        reason = r.trim();
+      }
+      await api.post("attendance", { studentId, classId, date, status, ...(reason ? { reason } : {}) });
       await reloadAttendance();
     } catch (err) {
       alertApiError(err, "Không lưu được điểm danh.", "Điểm danh");
@@ -314,11 +339,13 @@ const ClassDetail = () => {
         </Card>
       ) : null}
 
-      {isAdmin ? (
+      {isLeadership || staffReadClass ? (
         <Card hover={false} className="border-sky-200 bg-sky-50">
-          <p className="text-sm font-medium text-sky-900">Tài khoản quản trị (ADMIN)</p>
+          <p className="text-sm font-medium text-sky-900">
+            Tài khoản {isLeadership ? "quản trị / BGH" : "văn phòng / kế toán"}
+          </p>
           <p className="mt-1 text-sm text-sky-800">
-            Bạn có thể xem điểm danh và thống kê. Chỉ <strong>giáo viên (TEACHER)</strong> mới được ghi nhận có mặt / vắng
+            Bạn có thể xem điểm danh. Chỉ <strong>giáo viên (TEACHER)</strong> mới được ghi nhận có mặt / vắng / nghỉ có phép
             — thao tác này bị khóa phía server.
           </p>
         </Card>
@@ -336,7 +363,7 @@ const ClassDetail = () => {
         </Card>
       ) : null}
 
-      <div className="grid gap-6 sm:grid-cols-3">
+      <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
         <Card hover={false}>
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10">
@@ -353,15 +380,19 @@ const ClassDetail = () => {
           <p className="text-2xl font-bold text-emerald-600">{present}</p>
         </Card>
         <Card hover={false}>
-          <p className="text-sm text-gray-600">Vắng</p>
+          <p className="text-sm text-gray-600">Vắng (không phép)</p>
           <p className="text-2xl font-bold text-red-600">{absent}</p>
+        </Card>
+        <Card hover={false}>
+          <p className="text-sm text-gray-600">Nghỉ có phép</p>
+          <p className="text-2xl font-bold text-amber-600">{absentPermit}</p>
           {unmarked > 0 ? (
             <p className="mt-1 text-xs text-gray-500">Chưa ghi nhận: {unmarked}</p>
           ) : null}
         </Card>
       </div>
 
-      {(isTeacher || isAdmin) && !demoLoginNoToken ? (
+      {canSendClassNotification && !demoLoginNoToken ? (
         <Card hover={false} className="space-y-4 border-indigo-100 bg-indigo-50/40">
           <div className="flex items-center gap-2 text-indigo-900">
             <Megaphone className="h-5 w-5 shrink-0" />
@@ -456,6 +487,15 @@ const ClassDetail = () => {
                     <span className="inline-flex rounded-full bg-emerald-100 px-3 py-1 text-sm font-medium text-emerald-800">
                       Có mặt
                     </span>
+                  ) : row.status === "absent_permit" ? (
+                    <span className="inline-flex max-w-[220px] flex-col gap-0.5 rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-900">
+                      <span>Nghỉ có phép</span>
+                      {row.reason ? (
+                        <span className="max-w-[200px] truncate text-xs font-normal" title={row.reason}>
+                          {row.reason}
+                        </span>
+                      ) : null}
+                    </span>
                   ) : row.status === "absent" ? (
                     <span className="inline-flex rounded-full bg-red-100 px-3 py-1 text-sm font-medium text-red-800">
                       Vắng
@@ -500,10 +540,20 @@ const ClassDetail = () => {
                       >
                         Vắng
                       </motion.button>
+                      <motion.button
+                        type="button"
+                        disabled={savingId === row.studentId}
+                        whileHover={{ scale: 1.03 }}
+                        whileTap={{ scale: 0.97 }}
+                        onClick={() => void setStatus(row.studentId, "absent_permit")}
+                        className="rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-amber-700 disabled:opacity-50"
+                      >
+                        Có phép
+                      </motion.button>
                     </div>
                   ) : (
                     <span className="text-xs text-gray-400">
-                      {isAdmin ? "Chỉ GV điểm danh" : "Không có quyền điểm danh"}
+                      {staffReadClass ? "Chỉ GV điểm danh" : "Không có quyền điểm danh"}
                     </span>
                   )}
                 </TableCell>

@@ -66,5 +66,11 @@ export function headerTitleFromNav(pathname: string, items: SidebarNavItem[]): s
   if (pathname === "/student/profile") {
     return "Hồ sơ học sinh";
   }
+  if (pathname === "/parent") return "Phụ huynh";
+  if (pathname === "/parent/leave") return "Xin nghỉ";
+  if (pathname === "/leave-inbox") return "Đơn xin nghỉ";
+  if (pathname === "/parent-accounts") return "Tài khoản phụ huynh";
+  if (pathname === "/export-report") return "Xuất báo cáo";
+  if (pathname === "/grade-appeals") return "Phúc khảo điểm";
   return items.find((item) => item.path === pathname)?.label ?? "Hệ thống quản lý trường học";
 }

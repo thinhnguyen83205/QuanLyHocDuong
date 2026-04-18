@@ -44,7 +44,7 @@ const TeacherPublic = () => {
         if (axios.isAxiosError(e)) {
           if (e.code === "ERR_NETWORK" || e.message === "Network Error") {
             msg =
-              "Không kết nối được API. Nếu đang mở bằng IP (vd. từ điện thoại), hãy chạy backend trên máy và dùng cùng Wi‑Fi; trang này gọi /api qua proxy Vite.";
+              "Không kết nối được API. Nếu đang mở bằng IP (vd. từ điện thoại), hãy chạy backend trên máy và dùng cùng Wi‑Fi; trang này gọi /api/v1 qua proxy Vite.";
           } else {
             const apiErr = e.response?.data as { error?: string } | undefined;
             if (apiErr?.error) msg = apiErr.error;

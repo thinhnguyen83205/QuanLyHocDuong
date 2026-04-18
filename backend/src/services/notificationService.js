@@ -22,10 +22,10 @@ function formatNotification(row, currentUserId) {
 }
 
 async function assertTeacherCanNotifyClass(userId, role, classId) {
-  if (role === 'ADMIN') return;
+  if (role === 'ADMIN' || role === 'BGH') return;
 
   if (role !== 'TEACHER') {
-    throw new AppError('Chỉ giáo viên hoặc quản trị mới gửi được thông báo', 403);
+    throw new AppError('Chỉ giáo viên, BGH hoặc quản trị mới gửi được thông báo', 403);
   }
 
   const teacher = await prisma.teacher.findUnique({ where: { userId } });
@@ -71,7 +71,7 @@ async function listNotifications(userId, role, query) {
     return rows.map((r) => formatNotification(r, userId));
   }
 
-  if (role === 'TEACHER' || role === 'ADMIN') {
+  if (role === 'TEACHER' || role === 'ADMIN' || role === 'BGH' || role === 'STAFF' || role === 'ACCOUNTANT') {
     if (!Number.isInteger(classId) || classId < 1) {
       return [];
     }
@@ -185,7 +185,7 @@ async function markRead(userId, role, notificationId) {
     if (!stu?.classId || stu.classId !== note.classId) {
       throw new AppError('Không có quyền', 403);
     }
-  } else if (role === 'TEACHER' || role === 'ADMIN') {
+  } else if (role === 'TEACHER' || role === 'ADMIN' || role === 'BGH') {
     /* cho phép đánh dấu đọc nếu cùng lớp được phép xem — đơn giản: chỉ học sinh dùng unread */
     throw new AppError('Chỉ học sinh đánh dấu đã đọc', 403);
   } else {

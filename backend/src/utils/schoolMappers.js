@@ -29,13 +29,17 @@ function avatarUrl(name) {
   return `https://ui-avatars.com/api/?name=${q}&background=random&color=fff`;
 }
 
-/** Tiết 1–5 → giờ (local time on 1970-01-01 for @db.Time) */
+/** Tiết 1–9 cố định theo khung giờ nhà trường. */
 const PERIOD_SLOTS = [
-  { period: 1, sh: 7, sm: 30, eh: 8, em: 15 },
-  { period: 2, sh: 8, sm: 20, eh: 9, em: 5 },
-  { period: 3, sh: 9, sm: 15, eh: 10, em: 0 },
-  { period: 4, sh: 10, sm: 5, eh: 10, em: 50 },
-  { period: 5, sh: 14, sm: 0, eh: 14, em: 45 },
+  { period: 1, sh: 7, sm: 0, eh: 7, em: 45 },
+  { period: 2, sh: 7, sm: 50, eh: 8, em: 35 },
+  { period: 3, sh: 8, sm: 45, eh: 9, em: 30 },
+  { period: 4, sh: 9, sm: 35, eh: 10, em: 20 },
+  { period: 5, sh: 10, sm: 25, eh: 11, em: 10 },
+  { period: 6, sh: 14, sm: 0, eh: 14, em: 45 },
+  { period: 7, sh: 14, sm: 50, eh: 15, em: 35 },
+  { period: 8, sh: 15, sm: 45, eh: 16, em: 30 },
+  { period: 9, sh: 16, sm: 35, eh: 17, em: 20 },
 ];
 
 function timeDate(h, m) {
@@ -43,7 +47,10 @@ function timeDate(h, m) {
 }
 
 function timesForPeriod(period) {
-  const slot = PERIOD_SLOTS.find((s) => s.period === period) || PERIOD_SLOTS[0];
+  const slot = PERIOD_SLOTS.find((s) => s.period === period);
+  if (!slot) {
+    throw Object.assign(new Error('period phải từ 1 đến 9'), { status: 400 });
+  }
   return {
     startTime: timeDate(slot.sh, slot.sm),
     endTime: timeDate(slot.eh, slot.em),

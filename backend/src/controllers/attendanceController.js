@@ -14,13 +14,13 @@ const getAttendance = asyncHandler(async (req, res) => {
 });
 
 const postAttendance = asyncHandler(async (req, res) => {
-  const row = await attendanceService.upsertAttendance(req.body || {}, req.user.id);
-  res.json(row);
+  const row = await attendanceService.createAttendance(req.body || {}, req.user.id);
+  res.status(201).json(row);
 });
 
 const postAttendanceScan = asyncHandler(async (req, res) => {
   const row = await attendanceService.markPresentByStudentCode(req.body || {}, req.user.id);
-  res.json(row);
+  res.status(201).json(row);
 });
 
 module.exports = {

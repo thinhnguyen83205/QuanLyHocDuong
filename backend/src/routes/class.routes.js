@@ -1,15 +1,16 @@
 const express = require('express');
 const ctrl = require('../controllers/class.controller');
 const { requireAuth, requireRoles } = require('../middleware/auth');
+const { OFFICE_READ, LEADERSHIP } = require('../constants/roles');
 
 const router = express.Router();
 
-router.get('/', requireAuth, requireRoles('ADMIN', 'TEACHER'), ctrl.getAll);
-router.get('/:id/students', requireAuth, requireRoles('ADMIN', 'TEACHER'), ctrl.getDetail);
-router.get('/:id', requireAuth, requireRoles('ADMIN', 'TEACHER'), ctrl.getDetail);
-router.post('/', requireAuth, requireRoles('ADMIN'), ctrl.create);
-router.put('/:id', requireAuth, requireRoles('ADMIN'), ctrl.update);
-router.patch('/:id', requireAuth, requireRoles('ADMIN'), ctrl.update);
-router.delete('/:id', requireAuth, requireRoles('ADMIN'), ctrl.remove);
+router.get('/', requireAuth, requireRoles(...OFFICE_READ), ctrl.getAll);
+router.get('/:id/students', requireAuth, requireRoles(...OFFICE_READ), ctrl.getDetail);
+router.get('/:id', requireAuth, requireRoles(...OFFICE_READ), ctrl.getDetail);
+router.post('/', requireAuth, requireRoles(...LEADERSHIP), ctrl.create);
+router.put('/:id', requireAuth, requireRoles(...LEADERSHIP), ctrl.update);
+router.patch('/:id', requireAuth, requireRoles(...LEADERSHIP), ctrl.update);
+router.delete('/:id', requireAuth, requireRoles(...LEADERSHIP), ctrl.remove);
 
 module.exports = router;

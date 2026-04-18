@@ -1,7 +1,16 @@
-# PostgreSQL cho Prisma migrate — cần Docker Desktop: https://docs.docker.com/desktop/
+# PostgreSQL + Redis (tuỳ chọn) — cần Docker Desktop: https://docs.docker.com/desktop/
 # Chạy: docker compose up -d
+# Backend: REDIS_URL=redis://localhost:6379 để job xuất báo cáo dùng Redis (không có thì dùng RAM process).
 # Sau đó: cd backend && npx prisma migrate dev && npx prisma db seed
 services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - qlhocduong_redis:/data
+
   db:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -16,3 +25,4 @@ services:
 
 volumes:
   qlhocduong_pgdata:
+  qlhocduong_redis:

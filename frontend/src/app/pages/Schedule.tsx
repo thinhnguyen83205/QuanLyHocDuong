@@ -29,11 +29,15 @@ interface StudentTimetableItem {
 }
 
 const periods = [
-  { number: 1, time: "07:30 - 08:15" },
-  { number: 2, time: "08:20 - 09:05" },
-  { number: 3, time: "09:15 - 10:00" },
-  { number: 4, time: "10:05 - 10:50" },
-  { number: 5, time: "14:00 - 14:45" },
+  { number: 1, time: "07:00 - 07:45" },
+  { number: 2, time: "07:50 - 08:35" },
+  { number: 3, time: "08:45 - 09:30" },
+  { number: 4, time: "09:35 - 10:20" },
+  { number: 5, time: "10:25 - 11:10" },
+  { number: 6, time: "14:00 - 14:45" },
+  { number: 7, time: "14:50 - 15:35" },
+  { number: 8, time: "15:45 - 16:30" },
+  { number: 9, time: "16:35 - 17:20" },
 ];
 
 const Schedule = () => {
@@ -181,7 +185,7 @@ const Schedule = () => {
   };
 
   const slotsUsed = new Set(scheduleData.map((r) => `${r.dayOfWeek}-${r.period}`)).size;
-  const emptySlots = Math.max(0, 5 * 7 - slotsUsed);
+  const emptySlots = Math.max(0, periods.length * daysOfWeek.length - slotsUsed);
 
   const handleAddSchedule = async () => {
     try {
@@ -374,7 +378,7 @@ const Schedule = () => {
           <p className="mt-1 text-2xl font-bold text-gray-900">{slotsUsed}</p>
         </Card>
         <Card hover={false}>
-          <p className="text-sm text-gray-600">Ô trống (ước lượng trên lưới 5×7)</p>
+          <p className="text-sm text-gray-600">Ô trống (ước lượng trên lưới 9×6)</p>
           <p className="mt-1 text-2xl font-bold text-gray-900">{Math.max(0, emptySlots)}</p>
         </Card>
         <Card hover={false}>
@@ -437,9 +441,9 @@ const Schedule = () => {
                 onChange={(e) => setAddForm({ ...addForm, dayOfWeek: parseInt(e.target.value, 10) })}
                 className="w-full px-3 py-2 border rounded-lg"
               >
-                {[1, 2, 3, 4, 5, 6, 7].map((d) => (
+                {[1, 2, 3, 4, 5, 6].map((d) => (
                   <option key={d} value={d}>
-                    {d === 7 ? "Chủ nhật" : `Thứ ${d + 1}`}
+                    {`Thứ ${d + 1}`}
                   </option>
                 ))}
               </select>
@@ -451,9 +455,9 @@ const Schedule = () => {
                 onChange={(e) => setAddForm({ ...addForm, period: parseInt(e.target.value, 10) })}
                 className="w-full px-3 py-2 border rounded-lg"
               >
-                {[1, 2, 3, 4, 5].map((p) => (
-                  <option key={p} value={p}>
-                    Tiết {p}
+                {periods.map((p) => (
+                  <option key={p.number} value={p.number}>
+                    Tiết {p.number}
                   </option>
                 ))}
               </select>

@@ -171,7 +171,13 @@ async function postSchedule(req, res) {
 // --- Grades ---
 async function getGrades(req, res) {
   try {
-    res.json(await schoolService.listGrades());
+    res.json(
+      await schoolService.listGrades({
+        academicYear: req.query.academicYear,
+        studentId: req.query.studentId,
+        subjectId: req.query.subjectId,
+      }),
+    );
   } catch (e) {
     sendErr(res, e);
   }
@@ -179,8 +185,80 @@ async function getGrades(req, res) {
 
 async function putGrade(req, res) {
   try {
-    const row = await schoolService.upsertScore(req.body);
+    const row = await schoolService.upsertScore(req.body, req.user?.id);
     res.json(row);
+  } catch (e) {
+    sendErr(res, e, 400);
+  }
+}
+
+async function getGradeEntries(req, res) {
+  try {
+    res.json(
+      await schoolService.listGradeEntries({
+        semesterId: req.query.semesterId,
+        academicYear: req.query.academicYear,
+        studentId: req.query.studentId,
+        subjectId: req.query.subjectId,
+        scoreType: req.query.scoreType,
+      }),
+    );
+  } catch (e) {
+    sendErr(res, e, 400);
+  }
+}
+
+async function postGradeEntry(req, res) {
+  try {
+    const row = await schoolService.createScoreEntry(req.body || {}, req.user?.id);
+    res.status(201).json(row);
+  } catch (e) {
+    sendErr(res, e, 400);
+  }
+}
+
+async function postGrade(req, res) {
+  try {
+    const row = await schoolService.createScoreEntry(req.body || {}, req.user?.id);
+    res.status(201).json(row);
+  } catch (e) {
+    sendErr(res, e, 400);
+  }
+}
+
+async function putGradeById(req, res) {
+  try {
+    const row = await schoolService.updateScoreEntry(req.params.id, req.body || {}, req.user?.id, req.user?.role);
+    res.json(row);
+  } catch (e) {
+    sendErr(res, e, 400);
+  }
+}
+
+async function postGradeEntriesBulk(req, res) {
+  try {
+    const result = await schoolService.bulkCreateScoreEntries(req.body || {}, req.user?.id);
+    res.status(201).json(result);
+  } catch (e) {
+    sendErr(res, e, 400);
+  }
+}
+
+async function getGradeYearSummary(req, res) {
+  try {
+    res.json(await schoolService.getYearSummary({ academicYear: req.query.academicYear }));
+  } catch (e) {
+    sendErr(res, e, 400);
+  }
+}
+
+async function getGradeBehaviorStats(req, res) {
+  try {
+    const result = await schoolService.getBehaviorStats({
+      academicYear: req.query.academicYear,
+      className: req.query.className,
+    });
+    res.json(result);
   } catch (e) {
     sendErr(res, e, 400);
   }
@@ -219,6 +297,13 @@ module.exports = {
   postSchedule,
   getGrades,
   putGrade,
+  getGradeEntries,
+  postGrade,
+  putGradeById,
+  postGradeEntry,
+  postGradeEntriesBulk,
+  getGradeYearSummary,
+  getGradeBehaviorStats,
   getDashboardStats,
   getMetaClasses,
 };

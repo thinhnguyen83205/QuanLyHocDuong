@@ -8,6 +8,7 @@ const SESSION_KEYS = [
   "userId",
   "studentCode",
   "accessToken",
+  "refreshToken",
   "authExpiresAt",
 ] as const;
 
@@ -29,9 +30,9 @@ export function saveSessionFromToken(token?: string) {
       return;
     }
   } catch {
-    // Ignore decode errors and fall back to 20m.
+    // Ignore decode errors and fall back (access token mặc định ~15 phút).
   }
-  localStorage.setItem("authExpiresAt", String(Date.now() + 20 * 60 * 1000));
+  localStorage.setItem("authExpiresAt", String(Date.now() + 15 * 60 * 1000));
 }
 
 export function isSessionExpired() {

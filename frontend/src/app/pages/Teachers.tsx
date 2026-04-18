@@ -33,8 +33,13 @@ interface Teacher {
   accountActive?: boolean;
 }
 
+interface SubjectOption {
+  name: string;
+}
+
 const Teachers = () => {
   const [teachers, setTeachers] = useState<Teacher[]>([]);
+  const [subjectOptions, setSubjectOptions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
   const loadTeachers = useCallback(async () => {
@@ -52,6 +57,20 @@ const Teachers = () => {
     loadTeachers();
   }, [loadTeachers]);
 
+  const loadSubjectOptions = useCallback(async () => {
+    try {
+      const { data } = await api.get<SubjectOption[]>("subjects");
+      const names = Array.isArray(data) ? data.map((s) => s?.name).filter(Boolean) : [];
+      setSubjectOptions(Array.from(new Set(names)));
+    } catch {
+      setSubjectOptions([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSubjectOptions();
+  }, [loadSubjectOptions]);
+
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedSubject, setSelectedSubject] = useState("all");
   const [selectedStatus, setSelectedStatus] = useState<"all" | "ACTIVE" | "BANNED" | "DELETED">("all");
@@ -61,9 +80,9 @@ const Teachers = () => {
   const [viewingTeacher, setViewingTeacher] = useState<Teacher | null>(null);
 
   const subjects = useMemo(() => {
-    const set = new Set(teachers.map((t) => t.subject).filter(Boolean));
+    const set = new Set([...subjectOptions, ...teachers.map((t) => t.subject)].filter(Boolean));
     return ["Tất cả", ...Array.from(set).sort()];
-  }, [teachers]);
+  }, [teachers, subjectOptions]);
 
   const filteredTeachers = teachers.filter((teacher) => {
     const q = searchTerm.toLowerCase();
@@ -110,7 +129,7 @@ const Teachers = () => {
       } else {
         await api.post("teachers", teacherData);
       }
-      await loadTeachers();
+      await Promise.all([loadTeachers(), loadSubjectOptions()]);
       setIsModalOpen(false);
     } catch (err) {
       alertApiError(err, "Lưu thất bại — kiểm tra dữ liệu và backend.", "Lưu thất bại");
@@ -345,6 +364,7 @@ const Teachers = () => {
         <TeacherForm
           key={editingTeacher ? `e-${editingTeacher.id}` : "new"}
           teacher={editingTeacher}
+          subjectOptions={subjectOptions}
           onSave={handleSaveTeacher}
           onCancel={() => setIsModalOpen(false)}
         />
@@ -390,35 +410,35 @@ const Teachers = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-6">
-              <div>
-                <label className="text-sm text-gray-600">Ngày sinh</label>
-                <p className="font-medium text-gray-900">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3">
+                <label className="text-xs font-medium uppercase tracking-wide text-gray-500">Ngày sinh</label>
+                <p className="mt-1 font-medium text-gray-900">
                   {new Date(viewingTeacher.dateOfBirth).toLocaleDateString("vi-VN")}
                 </p>
               </div>
-              <div>
-                <label className="text-sm text-gray-600">Giới tính</label>
-                <p className="font-medium text-gray-900">{viewingTeacher.gender}</p>
+              <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3">
+                <label className="text-xs font-medium uppercase tracking-wide text-gray-500">Giới tính</label>
+                <p className="mt-1 font-medium text-gray-900">{viewingTeacher.gender}</p>
               </div>
-              <div>
-                <label className="text-sm text-gray-600">Email</label>
-                <p className="font-medium text-gray-900">{viewingTeacher.email}</p>
+              <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3 md:col-span-2">
+                <label className="text-xs font-medium uppercase tracking-wide text-gray-500">Email</label>
+                <p className="mt-1 break-all font-medium text-gray-900">{viewingTeacher.email}</p>
               </div>
-              <div>
-                <label className="text-sm text-gray-600">Số điện thoại</label>
-                <p className="font-medium text-gray-900">{viewingTeacher.phone}</p>
+              <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3">
+                <label className="text-xs font-medium uppercase tracking-wide text-gray-500">Số điện thoại</label>
+                <p className="mt-1 font-medium text-gray-900">{viewingTeacher.phone}</p>
               </div>
-              <div className="col-span-2">
-                <label className="text-sm text-gray-600">Trình độ</label>
-                <p className="font-medium text-gray-900">{viewingTeacher.qualifications}</p>
+              <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3">
+                <label className="text-xs font-medium uppercase tracking-wide text-gray-500">Trình độ</label>
+                <p className="mt-1 font-medium text-gray-900">{viewingTeacher.qualifications}</p>
               </div>
-              <div className="col-span-2">
-                <label className="text-sm text-gray-600">Địa chỉ</label>
-                <p className="font-medium text-gray-900">{viewingTeacher.address}</p>
+              <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3 md:col-span-2">
+                <label className="text-xs font-medium uppercase tracking-wide text-gray-500">Địa chỉ</label>
+                <p className="mt-1 font-medium text-gray-900">{viewingTeacher.address}</p>
               </div>
-              <div className="col-span-2">
-                <label className="text-sm text-gray-600">Lớp phụ trách</label>
+              <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3 md:col-span-2">
+                <label className="text-xs font-medium uppercase tracking-wide text-gray-500">Lớp phụ trách</label>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {viewingTeacher.assignedClasses.map((cls, idx) => (
                     <span key={idx} className="rounded-full bg-primary/10 px-3 py-1 text-sm text-primary">
