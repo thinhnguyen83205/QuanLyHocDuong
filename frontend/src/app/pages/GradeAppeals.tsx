@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Card } from "../components/Card";
 import { MotionButton } from "../components/MotionButton";
 import { api } from "../../lib/api";
+import { extractApiErrorMessage } from "../../lib/httpError";
 
 interface AppealRow {
   id: number;
@@ -66,11 +67,7 @@ const GradeAppeals = () => {
       setReason("");
       await load();
     } catch (ex: unknown) {
-      const m =
-        typeof ex === "object" && ex && "response" in ex
-          ? String((ex as { response?: { data?: { message?: string } } }).response?.data?.message || "")
-          : "";
-      setErr(m || "Gửi thất bại.");
+      setErr(extractApiErrorMessage(ex) || "Gửi thất bại.");
     }
   };
 
@@ -88,16 +85,20 @@ const GradeAppeals = () => {
       window.dispatchEvent(new CustomEvent("qlh:grade-appeal"));
       await load();
     } catch (ex: unknown) {
-      const m =
-        typeof ex === "object" && ex && "response" in ex
-          ? String((ex as { response?: { data?: { message?: string } } }).response?.data?.message || "")
-          : "";
-      setErr(m || "Duyệt thất bại.");
+      setErr(extractApiErrorMessage(ex) || "Duyệt thất bại.");
     }
   };
 
   const canCreate = role === "STUDENT" || role === "PARENT";
   const canReview = role === "TEACHER" || role === "ADMIN" || role === "BGH";
+  const appealReasonTemplate = [
+    "Kính gửi Ban giám hiệu/Giáo viên bộ môn,",
+    "Em (hoặc phụ huynh) đề nghị phúc khảo điểm cho bản ghi ScoreEntry đã nhập ở trên.",
+    "Lý do: Em/PH cho rằng điểm hiện tại chưa phản ánh đúng kết quả làm bài.",
+    "Kính mong Nhà trường kiểm tra lại bài làm, thang điểm và kết quả chấm.",
+    "Em/PH xin cam kết thông tin là đúng sự thật và chịu trách nhiệm về nội dung đã gửi.",
+    "Xin chân thành cảm ơn.",
+  ].join("\n");
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -126,6 +127,23 @@ const GradeAppeals = () => {
               Gửi
             </MotionButton>
           </form>
+
+          <div className="mt-4 rounded-lg border border-dashed border-gray-300 bg-gray-50 p-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h3 className="text-sm font-medium text-gray-800">Đơn mẫu phúc khảo điểm</h3>
+              <MotionButton
+                type="button"
+                variant="secondary"
+                className="!py-1 text-xs"
+                onClick={() => setReason(appealReasonTemplate)}
+              >
+                Dùng mẫu này
+              </MotionButton>
+            </div>
+            <pre className="whitespace-pre-wrap text-xs leading-relaxed text-gray-700">
+              {appealReasonTemplate}
+            </pre>
+          </div>
         </Card>
       ) : null}
 

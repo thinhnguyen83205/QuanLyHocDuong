@@ -584,4 +584,8 @@ module.exports = {
   listSemesterResults,
   previewSemesterResults,
   listYearResults,
+  buildSemesterSnapshotsFromEntries,
+  classify,
+  conductFromBehavior,
+  isBehavioralScoreEntry,
 };

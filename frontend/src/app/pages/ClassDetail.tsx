@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import { motion } from "framer-motion";
-import { ArrowLeft, Calendar, GraduationCap, Megaphone, Users } from "lucide-react";
+import { ArrowLeft, Award, Calendar, GraduationCap, Megaphone, Trash2, Users } from "lucide-react";
 import axios from "axios";
 import { api } from "../../lib/api";
 import { unwrapData } from "../../lib/apiEnvelope";
@@ -9,7 +9,7 @@ import { alertApiError } from "../../lib/httpError";
 import { Card } from "../components/Card";
 import { MotionButton } from "../components/MotionButton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/Table";
-import type { NotificationItem } from "../context/NotificationContext";
+import type { NotificationItem } from "../contexts/NotificationContext";
 
 function localDateString(d = new Date()) {
   const y = d.getFullYear();
@@ -18,15 +18,39 @@ function localDateString(d = new Date()) {
   return `${y}-${m}-${day}`;
 }
 
+function getIsoYearWeek(d = new Date()): string {
+  const z = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const dayNum = z.getUTCDay() || 7;
+  z.setUTCDate(z.getUTCDate() + 4 - dayNum);
+  const year = z.getUTCFullYear();
+  const yearStart = new Date(Date.UTC(year, 0, 1));
+  const weekNo = Math.ceil(((+z - +yearStart) / 86400000 + 1) / 7);
+  return `${year}-W${String(weekNo).padStart(2, "0")}`;
+}
+
 interface ClassMeta {
   id: number;
   name: string;
   grade: string | number;
   teacher: string;
   homeroomTeacher?: string;
+  homeroomTeacherId?: number | null;
+  canEditWeeklyHighlights?: boolean;
   room: string;
   capacity: number;
   studentCount: number;
+}
+
+interface WeeklyStudentRow {
+  id: number;
+  name: string;
+  scoreSummary: string;
+  achievementSummary: string;
+}
+
+interface WeeklySheetResponse {
+  yearWeek: string;
+  students: WeeklyStudentRow[];
 }
 
 interface ClassStudentsResponse {
@@ -71,9 +95,14 @@ const ClassDetail = () => {
   const [notifyTitle, setNotifyTitle] = useState("");
   const [notifyBody, setNotifyBody] = useState("");
   const [notifySending, setNotifySending] = useState(false);
+  const [notifyDeletingId, setNotifyDeletingId] = useState<number | null>(null);
   const [classNotifications, setClassNotifications] = useState<NotificationItem[]>([]);
+  const [weekInput, setWeekInput] = useState(() => getIsoYearWeek());
+  const [weekQuery, setWeekQuery] = useState(() => getIsoYearWeek());
+  const [weeklyRows, setWeeklyRows] = useState<WeeklyStudentRow[]>([]);
+  const [weeklyLoading, setWeeklyLoading] = useState(false);
+  const [weeklySaving, setWeeklySaving] = useState(false);
   const isTeacher = userRole === "TEACHER";
-  const isAdmin = userRole === "ADMIN";
   const isLeadership = userRole === "ADMIN" || userRole === "BGH";
   const staffReadClass =
     userRole === "ADMIN" || userRole === "BGH" || userRole === "STAFF" || userRole === "ACCOUNTANT";
@@ -101,6 +130,33 @@ const ClassDetail = () => {
       }
     }
   }, [classId, date]);
+
+  useEffect(() => {
+    setWeekInput(getIsoYearWeek());
+    setWeekQuery(getIsoYearWeek());
+  }, [classId]);
+
+  useEffect(() => {
+    if (!classPayload || demoLoginNoToken || !Number.isFinite(classId)) return;
+    let cancelled = false;
+    setWeeklyLoading(true);
+    api
+      .get<WeeklySheetResponse>(`classes/${classId}/weekly-highlights`, { params: { yearWeek: weekQuery } })
+      .then(({ data }) => {
+        if (cancelled) return;
+        setWeeklyRows(Array.isArray(data.students) ? data.students : []);
+        setWeekInput(data.yearWeek);
+      })
+      .catch(() => {
+        if (!cancelled) setWeeklyRows([]);
+      })
+      .finally(() => {
+        if (!cancelled) setWeeklyLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [classPayload, classId, weekQuery, demoLoginNoToken]);
 
   useEffect(() => {
     if (!Number.isFinite(classId)) return;
@@ -197,6 +253,25 @@ const ClassDetail = () => {
     }
   };
 
+  const removeClassNotification = async (notificationId: number) => {
+    if (!window.confirm("Xóa vĩnh viễn thông báo này khỏi lớp?")) return;
+    if (!Number.isFinite(classId)) return;
+    setNotifyDeletingId(notificationId);
+    try {
+      await api.delete(`notifications/${notificationId}`);
+      const { data } = await api.get<NotificationItem[]>("notifications", { params: { classId } });
+      setClassNotifications(Array.isArray(data) ? data : []);
+    } catch (err) {
+      alertApiError(
+        err,
+        "Không xóa được — chỉ quản trị/BGH, hoặc GV (người gửi / GVCN lớp) được phép.",
+        "Xóa thông báo",
+      );
+    } finally {
+      setNotifyDeletingId(null);
+    }
+  };
+
   const rows = useMemo(() => {
     const students = classPayload?.students;
     if (!students?.length) return [];
@@ -263,6 +338,32 @@ const ClassDetail = () => {
       alertApiError(err, "Không lưu được điểm danh.", "Điểm danh");
     } finally {
       setSavingId(null);
+    }
+  };
+
+  const patchWeeklyRow = (studentId: number, field: "scoreSummary" | "achievementSummary", value: string) => {
+    setWeeklyRows((prev) => prev.map((r) => (r.id === studentId ? { ...r, [field]: value } : r)));
+  };
+
+  const saveWeeklyHighlights = async () => {
+    if (!Number.isFinite(classId) || !classPayload?.class?.canEditWeeklyHighlights) return;
+    setWeeklySaving(true);
+    try {
+      const { data } = await api.put<WeeklySheetResponse>(`classes/${classId}/weekly-highlights`, {
+        yearWeek: weekQuery,
+        entries: weeklyRows.map((r) => ({
+          studentId: r.id,
+          scoreSummary: r.scoreSummary,
+          achievementSummary: r.achievementSummary,
+        })),
+      });
+      setWeeklyRows(Array.isArray(data.students) ? data.students : []);
+      setWeekInput(data.yearWeek);
+      setWeekQuery(data.yearWeek);
+    } catch (err) {
+      alertApiError(err, "Không lưu được — chỉ GVCN lớp này (hoặc quản trị/BGH) mới được phép.", "Điểm & thành tích tuần");
+    } finally {
+      setWeeklySaving(false);
     }
   };
 
@@ -363,6 +464,109 @@ const ClassDetail = () => {
         </Card>
       ) : null}
 
+      {classPayload && !demoLoginNoToken ? (
+        <Card hover={false} className="space-y-4 border-emerald-100 bg-emerald-50/25">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-100">
+                <Award className="h-5 w-5 text-emerald-700" />
+              </div>
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900">Điểm &amp; thành tích trong tuần</h2>
+                <p className="mt-1 text-sm text-gray-600">
+                  Tuần theo ISO (ví dụ {getIsoYearWeek()}) — dùng cho thẻ trên Tổng quan.{" "}
+                  {meta?.canEditWeeklyHighlights
+                    ? "Bạn có quyền chỉnh sửa."
+                    : "Bạn chỉ xem; GVCN hoặc quản trị/BGH mới ghi được."}
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-sm text-gray-700">
+              Mã tuần
+              <input
+                type="text"
+                value={weekInput}
+                onChange={(e) => setWeekInput(e.target.value)}
+                spellCheck={false}
+                className="mt-1 block w-36 rounded-xl border border-gray-200 bg-white px-3 py-2 font-mono text-sm outline-none focus:ring-2 focus:ring-primary/25"
+                placeholder="2026-W21"
+              />
+            </label>
+            <MotionButton type="button" variant="secondary" disabled={weeklyLoading} onClick={() => setWeekQuery(weekInput.trim())}>
+              Xem tuần
+            </MotionButton>
+            <MotionButton
+              type="button"
+              variant="ghost"
+              disabled={weeklyLoading}
+              onClick={() => {
+                const w = getIsoYearWeek();
+                setWeekInput(w);
+                setWeekQuery(w);
+              }}
+            >
+              Tuần hiện tại
+            </MotionButton>
+            {weeklyLoading ? <span className="self-center text-sm text-gray-500">Đang tải…</span> : null}
+          </div>
+          {weeklyRows.length === 0 && !weeklyLoading ? (
+            <p className="text-sm text-gray-500">Lớp chưa có học sinh hoặc chưa có dòng nào cho tuần này.</p>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
+              <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+                <thead className="border-b border-gray-200 bg-gray-50">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold text-gray-700">Học sinh</th>
+                    <th className="px-3 py-2 font-semibold text-gray-700">Điểm / nhận xét tuần</th>
+                    <th className="px-3 py-2 font-semibold text-gray-700">Thành tích tuần</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {weeklyRows.map((r) => (
+                    <tr key={r.id}>
+                      <td className="px-3 py-2 font-medium text-gray-900">{r.name}</td>
+                      <td className="px-3 py-2 align-top">
+                        {meta?.canEditWeeklyHighlights ? (
+                          <textarea
+                            value={r.scoreSummary}
+                            onChange={(e) => patchWeeklyRow(r.id, "scoreSummary", e.target.value)}
+                            rows={2}
+                            className="w-full resize-y rounded-lg border border-gray-200 px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-primary/20"
+                            placeholder="Ví dụ: TB 8.5, chuyên cần tốt…"
+                          />
+                        ) : (
+                          <span className="text-gray-800">{r.scoreSummary.trim() || "—"}</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 align-top">
+                        {meta?.canEditWeeklyHighlights ? (
+                          <textarea
+                            value={r.achievementSummary}
+                            onChange={(e) => patchWeeklyRow(r.id, "achievementSummary", e.target.value)}
+                            rows={2}
+                            className="w-full resize-y rounded-lg border border-gray-200 px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-primary/20"
+                            placeholder="Ví dụ: Tham gia hội thảo…"
+                          />
+                        ) : (
+                          <span className="text-gray-800">{r.achievementSummary.trim() || "—"}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {meta?.canEditWeeklyHighlights ? (
+            <MotionButton type="button" variant="primary" disabled={weeklySaving || weeklyLoading} onClick={() => void saveWeeklyHighlights()}>
+              {weeklySaving ? "Đang lưu…" : "Lưu điểm & thành tích tuần"}
+            </MotionButton>
+          ) : null}
+        </Card>
+      ) : null}
+
       <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
         <Card hover={false}>
           <div className="flex items-center gap-3">
@@ -436,9 +640,20 @@ const ClassDetail = () => {
               <p className="mb-2 text-xs font-medium uppercase tracking-wide text-gray-500">Đã gửi gần đây</p>
               <ul className="max-h-40 space-y-2 overflow-y-auto text-sm">
                 {classNotifications.slice(0, 8).map((n) => (
-                  <li key={n.id} className="rounded-lg bg-white/80 px-3 py-2 text-gray-800 shadow-sm">
-                    <span className="font-medium">{n.title}</span>
-                    <span className="text-gray-500"> — {new Date(n.createdAt).toLocaleString("vi-VN")}</span>
+                  <li key={n.id} className="flex items-start gap-2 rounded-lg bg-white/80 px-2 py-1.5 text-gray-800 shadow-sm sm:px-3 sm:py-2">
+                    <div className="min-w-0 flex-1">
+                      <span className="font-medium">{n.title}</span>
+                      <span className="text-gray-500"> — {new Date(n.createdAt).toLocaleString("vi-VN")}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-md p-1 text-gray-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
+                      aria-label="Xóa thông báo"
+                      disabled={notifyDeletingId === n.id}
+                      onClick={() => void removeClassNotification(n.id)}
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden />
+                    </button>
                   </li>
                 ))}
               </ul>

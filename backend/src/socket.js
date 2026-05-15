@@ -1,12 +1,20 @@
 const { Server } = require('socket.io');
 const prisma = require('./lib/prisma');
 const { verifyAuthToken } = require('./utils/jwt');
+const { logger } = require('./lib/logger');
+
+/** Cùng logic “hôm nay” với `resolveScheduleAsOfDate` khi không truyền `asOf` (UTC date-only). */
+function scheduleActiveAsOfUtc() {
+  const t = new Date();
+  return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()));
+}
 
 /**
  * Sự kiện Socket.IO (phía server → client):
  * - `server:ready` — { userId, role } sau khi join phòng.
  * - `server:pong` — trả lời `client:ping` { t }.
- * - `notification:new` — room `class:{classId}` (thông báo lớp).
+ * - `notification:new` — room `class:{classId}` (thông báo lớp; payload có `scope: 'class'`).
+ * - `school-notification:new` | `school-notification:deleted` — room `school` (thông báo toàn trường).
  * - `attendance:updated` — room `class:{classId}` (điểm danh thay đổi).
  * - `leave:updated` — room `parent:{userId}` (đơn xin nghỉ).
  * - `grade-appeal:new` | `grade-appeal:updated` — room `user:{userId}`.
@@ -104,8 +112,13 @@ function attachSocket(httpServer) {
           await socket.join(`class:${student.classId}`);
         } else if (role === 'TEACHER' && teacher) {
           const ids = new Set((teacher.homeroomClasses || []).map((c) => c.id));
+          const asOf = scheduleActiveAsOfUtc();
           const schedRows = await prisma.schedule.findMany({
-            where: { teacherId: teacher.id },
+            where: {
+              teacherId: teacher.id,
+              effectiveFrom: { lte: asOf },
+              OR: [{ effectiveTo: null }, { effectiveTo: { gte: asOf } }],
+            },
             distinct: ['classId'],
             select: { classId: true },
           });
@@ -122,7 +135,7 @@ function attachSocket(httpServer) {
           await socket.join(`parent:${socket.data.userId}`);
         }
       } catch (e) {
-        console.error('socket join rooms', e);
+        logger.error('socket join rooms', e);
       }
     };
 
@@ -131,7 +144,13 @@ function attachSocket(httpServer) {
     try {
       await socket.join(`user:${socket.data.userId}`);
     } catch (e) {
-      console.error('socket join user room', e);
+      logger.error('socket join user room', e);
+    }
+
+    try {
+      await socket.join('school');
+    } catch (e) {
+      logger.error('socket join school room', e);
     }
 
     socket.emit('server:ready', {
@@ -144,9 +163,7 @@ function attachSocket(httpServer) {
     });
 
     socket.on('disconnect', (reason) => {
-      if (process.env.NODE_ENV !== 'production') {
-        console.debug(`socket disconnect user=${socket.data.userId} reason=${reason}`);
-      }
+      logger.debug(`socket disconnect user=${socket.data.userId} reason=${reason}`);
     });
   });
 

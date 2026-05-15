@@ -4,6 +4,7 @@ const { signAuthToken, verifyAuthToken } = require('../utils/jwt');
 const { normalizeStudentCode } = require('../utils/codes');
 const refreshTokenService = require('../services/refreshTokenService');
 const { writeAuditLog } = require('../services/auditLogService');
+const { logger } = require('../lib/logger');
 
 /**
  * @param {import('@prisma/client').User & { role: { name: string } }} user
@@ -60,14 +61,10 @@ async function issueAuthSession(user, res, opts = {}) {
     const row = await refreshTokenService.createRefreshToken(user.id);
     refreshToken = row.raw;
   } catch (e) {
-    console.error(
-      JSON.stringify({
-        level: 'warn',
-        type: 'refresh_token_create_failed',
-        userId: user.id,
-        message: String(e?.message || e),
-      }),
-    );
+    logger.warn('refresh_token_create_failed', {
+      userId: user.id,
+      message: String(e?.message || e),
+    });
     /* Vẫn trả access token để đăng nhập được khi DB chưa migrate bảng RefreshToken */
   }
 
@@ -101,8 +98,8 @@ async function finalizeLogin(user, res, opts = {}) {
 
 /**
  * Đăng nhập:
- * - Học sinh: studentCode + password (QR không dùng để đăng nhập).
- * - Admin / Giáo viên: email + password (học sinh không được dùng email để đăng nhập).
+ * - Học sinh: email trường hoặc mã trên QR điểm danh + mật khẩu.
+ * - Admin / Giáo viên: email + password (học sinh không dùng tab nhân sự để đăng nhập email HS).
  */
 async function login(req, res) {
   try {
@@ -111,23 +108,40 @@ async function login(req, res) {
       return res.status(400).json({ error: 'Mật khẩu bắt buộc' });
     }
 
-    const codeRaw = studentCode != null ? String(studentCode).trim() : '';
-    if (codeRaw) {
-      const code = normalizeStudentCode(codeRaw);
-      const student = await prisma.student.findUnique({
-        where: { studentCode: code },
-        include: { user: { include: { role: true } } },
-      });
-      if (!student) {
-        return res.status(401).json({ error: 'Mã học sinh hoặc mật khẩu không đúng' });
-      }
-      const user = student.user;
-      if (user.role.name !== 'STUDENT') {
-        return res.status(403).json({ error: 'Tài khoản không hợp lệ' });
+    const studentLoginRaw = String(studentCode ?? '').trim();
+    if (studentLoginRaw) {
+      let student;
+      let user;
+      if (studentLoginRaw.includes('@')) {
+        user = await prisma.user.findUnique({
+          where: { email: studentLoginRaw.toLowerCase() },
+          include: { role: true, student: true },
+        });
+        if (!user || user.role.name !== 'STUDENT' || !user.student) {
+          return res.status(401).json({ error: 'Email trường hoặc mật khẩu không đúng' });
+        }
+        student = user.student;
+      } else {
+        const code = normalizeStudentCode(studentLoginRaw);
+        student = await prisma.student.findUnique({
+          where: { studentCode: code },
+          include: { user: { include: { role: true } } },
+        });
+        if (!student) {
+          return res.status(401).json({ error: 'Mã điểm danh hoặc mật khẩu không đúng' });
+        }
+        user = student.user;
+        if (user.role.name !== 'STUDENT') {
+          return res.status(403).json({ error: 'Tài khoản không hợp lệ' });
+        }
       }
       const ok = await verifyPassword(password, user.password);
       if (!ok) {
-        return res.status(401).json({ error: 'Mã học sinh hoặc mật khẩu không đúng' });
+        return res.status(401).json({
+          error: studentLoginRaw.includes('@')
+            ? 'Email trường hoặc mật khẩu không đúng'
+            : 'Mã điểm danh hoặc mật khẩu không đúng',
+        });
       }
       if (needsRehash(user.password)) {
         const newHash = await hashPassword(password);
@@ -148,7 +162,7 @@ async function login(req, res) {
     if (!staffIdentifierRaw) {
       return res
         .status(400)
-        .json({ error: 'Nhập email/mã giáo viên (quản trị, GV, phụ huynh) hoặc mã HS + mật khẩu' });
+        .json({ error: 'Nhập email hoặc mã giáo viên (quản trị, GV, phụ huynh), hoặc email/mã điểm danh học sinh + mật khẩu' });
     }
 
     const maybeEmail = staffIdentifierRaw.includes('@');
@@ -171,7 +185,7 @@ async function login(req, res) {
     }
     if (loginUser.role.name === 'STUDENT') {
       return res.status(403).json({
-        error: 'Học sinh chỉ đăng nhập bằng mã HS và mật khẩu — không dùng email.',
+        error: 'Học sinh đăng nhập ở tab Học sinh — dùng email trường hoặc mã trên QR điểm danh.',
         code: 'STUDENT_USE_STUDENT_CODE',
       });
     }
@@ -187,7 +201,7 @@ async function login(req, res) {
     }
     return finalizeLogin(loginUser, res, { teacher: teacher || undefined });
   } catch (e) {
-    console.error(e);
+    logger.error('login failed', e);
     res.status(500).json({ error: 'Lỗi đăng nhập' });
   }
 }
@@ -214,7 +228,7 @@ async function refresh(req, res) {
     }
     return issueAuthSession(user, res, { updateLastLogin: false });
   } catch (e) {
-    console.error(e);
+    logger.error('refresh failed', e);
     res.status(500).json({ error: 'Không làm mới phiên được' });
   }
 }
@@ -245,7 +259,7 @@ async function logout(req, res) {
     }
     return res.status(400).json({ error: 'Gửi refreshToken trong body hoặc Authorization Bearer' });
   } catch (e) {
-    console.error(e);
+    logger.error('logout failed', e);
     res.status(500).json({ error: 'Đăng xuất thất bại' });
   }
 }
@@ -274,7 +288,7 @@ async function getMe(req, res) {
       accountStatus: u.accountStatus,
     });
   } catch (e) {
-    console.error(e);
+    logger.error('getMe failed', e);
     res.status(500).json({ error: 'Không tải được hồ sơ' });
   }
 }
@@ -311,9 +325,9 @@ async function changePassword(req, res) {
     });
     res.json({ ok: true });
   } catch (e) {
-    console.error(e);
+    logger.error('changePassword failed', e);
     res.status(500).json({ error: 'Không đổi được mật khẩu' });
   }
 }
 
-module.exports = { login, finalizeLogin, changePassword, refresh, logout, getMe, issueAuthSession };
+module.exports = { login, changePassword, refresh, logout, getMe };

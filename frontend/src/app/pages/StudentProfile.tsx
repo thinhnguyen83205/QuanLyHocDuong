@@ -22,29 +22,11 @@ interface StudentProfileData {
 
 type ProfileTab = "info" | "grades" | "attendance" | "achievements";
 
-interface AchievementItem {
-  id: number;
-  title: string;
-  type: "ACADEMIC" | "COMPETITION" | "SPORT" | "BEHAVIOR";
-  level: "SCHOOL" | "DISTRICT" | "PROVINCE" | "NATIONAL";
-  reward: string | null;
-  year: number;
-  issuedDate: string | null;
-}
-
-function levelBadgeClass(level: AchievementItem["level"]) {
-  if (level === "NATIONAL") return "bg-red-100 text-red-700";
-  if (level === "PROVINCE") return "bg-blue-100 text-blue-700";
-  if (level === "DISTRICT") return "bg-indigo-100 text-indigo-700";
-  return "bg-gray-100 text-gray-700";
-}
-
-function levelLabel(level: AchievementItem["level"]) {
-  if (level === "NATIONAL") return "Cấp quốc gia";
-  if (level === "PROVINCE") return "Cấp tỉnh";
-  if (level === "DISTRICT") return "Cấp quận/huyện";
-  return "Cấp trường";
-}
+import type { AchievementItem } from "@/types";
+import {
+  achievementLevelBadgeClass as levelBadgeClass,
+  achievementLevelLabel as levelLabel,
+} from "../../lib/status";
 
 function isTopAchievement(item: AchievementItem) {
   if (item.level === "NATIONAL") return true;
@@ -99,6 +81,8 @@ const StudentProfile = () => {
     };
   }, [activeTab, yearFilter]);
 
+  const topCount = useMemo(() => achievements.filter(isTopAchievement).length, [achievements]);
+
   if (loading) {
     return <p className="text-sm text-gray-500">Đang tải hồ sơ học sinh…</p>;
   }
@@ -120,8 +104,6 @@ const StudentProfile = () => {
     return { start: intakeYear, end: intakeYear + 3 };
   };
 
-  const topCount = useMemo(() => achievements.filter(isTopAchievement).length, [achievements]);
-
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-6">
       <Card hover={false}>
@@ -129,7 +111,7 @@ const StudentProfile = () => {
           <img src={profile.avatar} alt={profile.name} className="h-16 w-16 rounded-full ring-2 ring-gray-100" />
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-xl font-bold text-gray-900">{profile.name}</h2>
-            <p className="text-sm text-gray-600">{profile.studentCode}</p>
+            <p className="truncate text-sm text-gray-600">{profile.email}</p>
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -185,10 +167,6 @@ const StudentProfile = () => {
             <div>
               <p className="text-xs text-gray-500">Lớp đang học</p>
               <p className="text-sm text-gray-900">{profile.className || "—"}</p>
-            </div>
-            <div>
-              <p className="text-xs text-gray-500">Mã học sinh</p>
-              <p className="text-sm font-mono text-gray-900">{profile.studentCode || "—"}</p>
             </div>
             <div>
               <p className="text-xs text-gray-500">Ngày sinh</p>

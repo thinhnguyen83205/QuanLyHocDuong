@@ -1,24 +1,8 @@
 const fs = require('fs/promises');
 const path = require('path');
 const QRCode = require('qrcode');
+const { UPLOAD_ROOT, publicUrlForStoredPath, safeExt } = require('./files');
 const { getPublicTeacherCardUrl } = require('./teacherQr');
-
-const UPLOAD_ROOT = path.join(__dirname, '..', '..', 'uploads');
-const ALLOWED_EXT = new Set(['.pdf', '.jpg', '.jpeg', '.png', '.webp']);
-
-function publicUrlForStoredPath(storedRelative) {
-  if (!storedRelative) return null;
-  const s = String(storedRelative).replace(/\\/g, '/');
-  return `/uploads/${s}`;
-}
-
-function safeExt(originalname) {
-  const ext = path.extname(String(originalname || '')).toLowerCase();
-  if (!ext || !ALLOWED_EXT.has(ext)) {
-    throw new Error(`Định dạng file không hợp lệ (chấp nhận: ${[...ALLOWED_EXT].join(', ')})`);
-  }
-  return ext;
-}
 
 async function persistTeacherUploads(teacherId, files) {
   await fs.mkdir(UPLOAD_ROOT, { recursive: true });
@@ -50,30 +34,25 @@ async function removeTeacherUploadDir(teacherId) {
   await fs.rm(dir, { recursive: true, force: true });
 }
 
+const qrFileOpts = { type: 'png', width: 320, margin: 2, errorCorrectionLevel: 'H' };
+
 /**
- * QR mở trang xác minh công khai /gv/:mã (PUBLIC_APP_URL). Không chứa mật khẩu đăng nhập.
+ * Tạo QR PNG mở trang xác minh công khai /gv/:code (PUBLIC_APP_URL). Không chứa thông tin đăng nhập.
  * @param {number} teacherId
  * @param {string} teacherCode
- * @returns {Promise<string>} đường dẫn tương đối trong uploads
+ * @returns {Promise<string>} đường dẫn tương đối trong uploads/
  */
 async function writeTeacherQrPng(teacherId, teacherCode) {
   const payload = getPublicTeacherCardUrl(teacherCode);
   const rel = path.join('teachers', String(teacherId), 'qr.png').replace(/\\/g, '/');
   const abs = path.join(UPLOAD_ROOT, rel);
   await fs.mkdir(path.dirname(abs), { recursive: true });
-  await QRCode.toFile(abs, payload, {
-    type: 'png',
-    width: 320,
-    margin: 2,
-    errorCorrectionLevel: 'H',
-  });
+  await QRCode.toFile(abs, payload, qrFileOpts);
   return rel;
 }
 
-const qrBufferOpts = { type: 'png', width: 320, margin: 2, errorCorrectionLevel: 'H' };
-
 /**
- * @param {string | null | undefined} qrCodePath
+ * @param {string|null|undefined} qrCodePath
  * @param {string} teacherCode
  */
 async function getTeacherQrPngBuffer(qrCodePath, teacherCode) {
@@ -83,10 +62,10 @@ async function getTeacherQrPngBuffer(qrCodePath, teacherCode) {
     try {
       return await fs.readFile(abs);
     } catch {
-      /* regenerate */
+      /* regenerate below */
     }
   }
-  return QRCode.toBuffer(payload, qrBufferOpts);
+  return QRCode.toBuffer(payload, qrFileOpts);
 }
 
 module.exports = {

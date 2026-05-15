@@ -1,17 +1,9 @@
 const prisma = require('../lib/prisma');
 const { AppError } = require('../errors/AppError');
 const { normalizeStudentCode } = require('../utils/codes');
+const { parseDateOnlyUtcOrThrow, todayUtcDateString } = require('../utils/dateOnly');
 
-function parseDateOnly(iso) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '').trim());
-  if (!m) {
-    throw new AppError('date không hợp lệ (dùng YYYY-MM-DD)', 400);
-  }
-  const y = Number(m[1]);
-  const mo = Number(m[2]) - 1;
-  const da = Number(m[3]);
-  return new Date(Date.UTC(y, mo, da));
-}
+const parseDateOnly = (iso) => parseDateOnlyUtcOrThrow(iso, 'date');
 
 function statusFromApi(s) {
   const v = String(s || '').toLowerCase();
@@ -36,14 +28,6 @@ async function resolveTeacherByUserId(userId) {
     throw new AppError('Không tìm thấy hồ sơ giáo viên cho tài khoản hiện tại', 403);
   }
   return teacher;
-}
-
-function todayUtcDateString() {
-  const d = new Date();
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(d.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
 }
 
 /**
@@ -294,6 +278,4 @@ module.exports = {
   listAttendanceByClassAndDate,
   createAttendance,
   markPresentByStudentCode,
-  parseDateOnly,
-  todayUtcDateString,
 };

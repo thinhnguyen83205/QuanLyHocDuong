@@ -1,9 +1,6 @@
 const prisma = require('../lib/prisma');
 const { AppError } = require('../errors/AppError');
-
-function toDateOnlyISO(d) {
-  return d.toISOString().slice(0, 10);
-}
+const { toDateOnlyISO } = require('../utils/dateOnly');
 
 function buildPeriodRange(periodType, periodValue) {
   if (periodType === 'calendar_year') {

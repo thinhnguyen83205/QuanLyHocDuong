@@ -163,5 +163,4 @@ module.exports = {
   listParents,
   createParentAccount,
   linkStudentToParent,
-  requireParentRole,
 };

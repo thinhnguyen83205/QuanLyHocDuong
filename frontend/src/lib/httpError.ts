@@ -1,5 +1,23 @@
 import axios from "axios";
 
+/**
+ * Trích message từ axios error theo envelope chuẩn `{ success, message, code }`,
+ * fallback về `error` (response cũ) hoặc rỗng. Dùng để hiển thị inline (không alert).
+ */
+export function extractApiErrorMessage(err: unknown): string {
+  if (axios.isAxiosError(err)) {
+    const data = err.response?.data as { message?: unknown; error?: unknown } | undefined;
+    const msg = data?.message ?? data?.error;
+    if (msg != null && msg !== "") return String(msg);
+  }
+  if (typeof err === "object" && err !== null && "response" in err) {
+    const data = (err as { response?: { data?: { message?: unknown; error?: unknown } } }).response?.data;
+    const msg = data?.message ?? data?.error;
+    if (msg != null && msg !== "") return String(msg);
+  }
+  return "";
+}
+
 export function alertApiError(err: unknown, fallback: string, title = "Lỗi") {
   if (axios.isAxiosError(err)) {
     const status = err.response?.status;

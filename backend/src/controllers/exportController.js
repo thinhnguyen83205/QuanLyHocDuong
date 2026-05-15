@@ -8,7 +8,7 @@ const postJob = asyncHandler(async (req, res) => {
 
 const getJob = asyncHandler(async (req, res) => {
   const job = await exportService.assertJobOwner(req.user.id, String(req.params.id));
-  const { resultBase64, ...rest } = job;
+  const { resultBase64: _resultBase64, ...rest } = job;
   res.json(rest);
 });
 

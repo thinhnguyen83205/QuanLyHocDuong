@@ -40,7 +40,7 @@ const createStudent = asyncHandler(async (req, res) => {
   res.status(201).json(row);
 });
 
-/** multipart/form-data: hồ sơ đầy đủ + giấy tờ; email & mã HS tự sinh; mật khẩu = CCCD (hash) */
+/** multipart/form-data: hồ sơ đầy đủ + giấy tờ; email & mã nội bộ tự sinh; mật khẩu = CCCD (hash) */
 const createStudentComplete = asyncHandler(async (req, res) => {
   const f = req.files || {};
   const files = {

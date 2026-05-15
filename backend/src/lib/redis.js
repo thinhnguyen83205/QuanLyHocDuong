@@ -1,3 +1,5 @@
+const { logger } = require('./logger');
+
 /** @type {import('ioredis').default | null | undefined} */
 let client;
 
@@ -18,10 +20,10 @@ function getRedis() {
         enableReadyCheck: true,
       });
       client.on('error', (err) => {
-        console.error(JSON.stringify({ level: 'error', type: 'redis_error', message: String(err?.message || err) }));
+        logger.error('redis_error', err);
       });
     } catch (e) {
-      console.error(JSON.stringify({ level: 'warn', type: 'redis_disabled', message: String(e?.message || e) }));
+      logger.warn('redis_disabled', { message: String(e?.message || e) });
       client = null;
     }
   }

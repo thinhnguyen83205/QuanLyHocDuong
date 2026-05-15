@@ -13,6 +13,7 @@ import {
   Upload,
   KeyRound,
   Printer,
+  Undo2,
 } from "lucide-react";
 import Modal from "../components/Modal";
 import StudentForm from "../components/StudentForm";
@@ -23,26 +24,15 @@ import { api } from "../../lib/api";
 import { alertApiError } from "../../lib/httpError";
 import { StudentQrThumb } from "../components/StudentQrThumb";
 
-interface Student {
-  id: number;
-  studentCode: string;
-  intakeYear?: number;
-  majorCode?: string;
-  name: string;
-  dateOfBirth: string;
-  gender: string;
-  address: string;
-  phone: string;
-  email: string;
-  className: string;
-  parentName: string;
-  parentPhone: string;
-  avatar: string;
-  accountActive?: boolean;
-  accountStatus?: "ACTIVE" | "BANNED" | "DELETED";
-  studyStatus?: "STUDYING" | "ON_LEAVE";
-  hasLoggedIn?: boolean;
-  lastLoginAt?: string | null;
+import type { Student } from "@/types";
+
+/** Số ngày còn lại trước khi tự xóa vĩnh viễn (30 ngày kể từ accountDeletedAt). */
+function daysUntilPermanentDelete(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return null;
+  const endMs = t + 30 * 86400000;
+  return Math.max(0, Math.ceil((endMs - Date.now()) / 86400000));
 }
 
 const Students = () => {
@@ -70,7 +60,9 @@ const Students = () => {
 
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedClass, setSelectedClass] = useState("all");
-  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "locked" | "first" | "onleave" | "deleted" | "banned">("all");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "studying" | "active" | "locked" | "first" | "onleave" | "deleted" | "banned"
+  >("all");
   const [userRole, setUserRole] = useState(() => localStorage.getItem("userRole") || "");
   const [resetTarget, setResetTarget] = useState<Student | null>(null);
   const [newPassword, setNewPassword] = useState("");
@@ -140,7 +132,7 @@ const Students = () => {
     const matchesSearch =
       student.name.toLowerCase().includes(q) ||
       student.email.toLowerCase().includes(q) ||
-      (student.studentCode && student.studentCode.toLowerCase().includes(q));
+      student.className.toLowerCase().includes(q);
     const matchesClass = selectedClass === "all" || student.className === selectedClass;
     const active = student.accountActive !== false;
     const logged = Boolean(student.hasLoggedIn);
@@ -148,6 +140,7 @@ const Students = () => {
     const studyStatus = student.studyStatus || "STUDYING";
     const matchesStatus =
       statusFilter === "all" ||
+      (statusFilter === "studying" && studyStatus === "STUDYING") ||
       (statusFilter === "active" && active && logged) ||
       (statusFilter === "locked" && !active) ||
       (statusFilter === "first" && active && !logged) ||
@@ -158,6 +151,8 @@ const Students = () => {
   });
 
   const isAdmin = userRole === "ADMIN";
+  /** Khớp `PATCH /admin/students/:id/account` — quản trị + BGH */
+  const canSoftTrashStudentAccount = userRole === "ADMIN" || userRole === "BGH";
 
   const submitResetPassword = async () => {
     if (!resetTarget || newPassword.length < 8) {
@@ -174,18 +169,6 @@ const Students = () => {
     }
   };
 
-  const toggleStudentActive = async (student: Student) => {
-    const currentlyActive = student.accountActive !== false;
-    const next = !currentlyActive;
-    if (!confirm(currentlyActive ? "Khóa tài khoản học sinh này?" : "Mở khóa tài khoản học sinh này?")) return;
-    try {
-      await api.patch(`admin/students/${student.id}/account`, { isActive: next });
-      await loadStudents();
-    } catch (err) {
-      alertApiError(err, "Không cập nhật được trạng thái.", "Admin");
-    }
-  };
-
   const handleAddStudent = () => {
     setEditingStudent(null);
     setIsModalOpen(true);
@@ -197,12 +180,66 @@ const Students = () => {
   };
 
   const handleDeleteStudent = async (id: number) => {
-    if (!confirm("Bạn có chắc chắn muốn xóa học sinh này?")) return;
+    if (!confirm("Bạn có chắc chắn muốn xóa hồ sơ học sinh này khỏi hệ thống?")) return;
     try {
       await api.delete(`students/${id}`);
       await loadStudents();
     } catch {
       alert("Không xóa được (kiểm tra backend / DB).");
+    }
+  };
+
+  /** Thùng rác: ADMIN/BGH = xóa mềm tài khoản + xem danh sách đã xóa; các vai trò khác = xóa hồ sơ (DELETE). */
+  const handleTrashStudent = async (student: Student) => {
+    const accountStatus = student.accountStatus || (student.accountActive === false ? "BANNED" : "ACTIVE");
+    if (accountStatus === "DELETED") {
+      return;
+    }
+    if (canSoftTrashStudentAccount) {
+      if (
+        !window.confirm(
+          "Chuyển tài khoản vào thùng rác?\nHọc sinh không đăng nhập được nữa; có thể xem lại trong bộ lọc « Tài khoản đã xóa ».",
+        )
+      ) {
+        return;
+      }
+      try {
+        await api.patch(`admin/students/${student.id}/account`, { accountStatus: "DELETED" });
+        await loadStudents();
+        setStatusFilter("deleted");
+      } catch (err) {
+        alertApiError(err, "Không chuyển vào thùng rác được — kiểm tra quyền (quản trị / BGH).", "Thùng rác");
+      }
+      return;
+    }
+    await handleDeleteStudent(student.id);
+  };
+
+  const handleRestoreStudent = async (student: Student) => {
+    if (!window.confirm(`Khôi phục tài khoản cho « ${student.name} »? Học sinh có thể đăng nhập lại.`)) return;
+    try {
+      await api.patch(`admin/students/${student.id}/account`, { accountStatus: "ACTIVE", isActive: true });
+      await loadStudents();
+    } catch (err) {
+      alertApiError(err, "Không khôi phục được — quyền quản trị / BGH.", "Khôi phục");
+    }
+  };
+
+  const handlePermanentDeleteStudent = async (student: Student) => {
+    const acc = student.accountStatus || (student.accountActive === false ? "BANNED" : "ACTIVE");
+    if (acc !== "DELETED") return;
+    if (
+      !window.confirm(
+        `Xóa VĨNH VIỄN « ${student.name} »?\nToàn bộ hồ sơ và tài khoản sẽ bị gỡ khỏi hệ thống — không hoàn tác.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await api.delete(`students/${student.id}`);
+      await loadStudents();
+    } catch (err) {
+      alertApiError(err, "Không xóa vĩnh viễn được.", "Xóa vĩnh viễn");
     }
   };
 
@@ -250,7 +287,7 @@ const Students = () => {
       await loadStudents();
       setIsModalOpen(false);
       alert(
-        `Đã tạo hồ sơ đầy đủ.\nEmail: ${data.email}\nMã HS: ${data.studentCode}\nHọc sinh đăng nhập bằng mã HS + mật khẩu (số CCCD), sau đó đổi mật khẩu.`,
+        `Đã tạo hồ sơ đầy đủ.\nEmail trường: ${data.email}\nHọc sinh đăng nhập bằng email này (hoặc mã trên QR điểm danh) và mật khẩu là số CCCD — sau đó đổi mật khẩu.`,
       );
     } catch (err) {
       alertApiError(err, "Không tạo được hồ sơ — kiểm tra CCCD, file và quyền (ADMIN/TEACHER).", "Lỗi tạo hồ sơ");
@@ -278,7 +315,7 @@ const Students = () => {
             <Search className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
             <input
               type="text"
-              placeholder="Tìm theo tên, email, mã HS..."
+              placeholder="Tìm theo tên, email, lớp…"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full rounded-xl border border-gray-200 py-2.5 pl-10 pr-4 outline-none transition-shadow focus:border-primary/40 focus:ring-2 focus:ring-primary/25"
@@ -308,6 +345,7 @@ const Students = () => {
                 className="appearance-none rounded-xl border border-gray-200 bg-white py-2.5 pl-10 pr-8 outline-none focus:ring-2 focus:ring-primary/25"
               >
                 <option value="all">Mọi trạng thái</option>
+                <option value="studying">Đang học</option>
                 <option value="active">Đã từng đăng nhập</option>
                 <option value="first">Chưa đăng nhập lần nào</option>
                 <option value="locked">Đã khóa</option>
@@ -344,7 +382,6 @@ const Students = () => {
         <TableHeader>
           <tr>
             <TableHead className="w-24">QR</TableHead>
-            <TableHead>Mã HS</TableHead>
             <TableHead>Học sinh</TableHead>
             <TableHead>Lớp</TableHead>
             <TableHead>Ngày sinh</TableHead>
@@ -356,13 +393,14 @@ const Students = () => {
           </tr>
         </TableHeader>
         <TableBody>
-          {filteredStudents.map((student) => (
+          {filteredStudents.map((student) => {
+            const accountStatusRow =
+              student.accountStatus || (student.accountActive === false ? "BANNED" : "ACTIVE");
+            const trashDaysLeft = daysUntilPermanentDelete(student.accountDeletedAt);
+            return (
             <TableRow key={student.id}>
               <TableCell>
                 <StudentQrThumb studentId={student.id} />
-              </TableCell>
-              <TableCell>
-                <span className="font-mono text-sm font-medium text-gray-800">{student.studentCode}</span>
               </TableCell>
               <TableCell>
                 <div className="flex items-center gap-3">
@@ -398,11 +436,20 @@ const Students = () => {
                 </div>
               </TableCell>
               <TableCell>
-                {(student.accountStatus || (student.accountActive === false ? "BANNED" : "ACTIVE")) === "DELETED" ? (
-                  <span className="inline-block rounded-full bg-gray-200 px-2 py-0.5 text-xs font-medium text-gray-700">
-                    Đã xóa
-                  </span>
-                ) : (student.accountStatus || (student.accountActive === false ? "BANNED" : "ACTIVE")) === "BANNED" ? (
+                {accountStatusRow === "DELETED" ? (
+                  <div className="flex flex-col items-start gap-1">
+                    <span className="inline-block rounded-full bg-gray-200 px-2 py-0.5 text-xs font-medium text-gray-700">
+                      Đã xóa (thùng rác)
+                    </span>
+                    {trashDaysLeft != null ? (
+                      <span className="max-w-[11rem] text-[10px] leading-snug text-amber-800">
+                        {trashDaysLeft === 0
+                          ? "Hết hạn 30 ngày — sẽ xóa vĩnh viễn khi hệ thống quét (tối đa 24 giờ)."
+                          : `Còn ${trashDaysLeft} ngày sẽ tự xóa vĩnh viễn.`}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : accountStatusRow === "BANNED" ? (
                   <span className="inline-block rounded-full bg-rose-100 px-2 py-0.5 text-xs font-medium text-rose-800">
                     Bị ban
                   </span>
@@ -433,7 +480,7 @@ const Students = () => {
                   >
                     <Printer className="h-4 w-4" />
                   </Link>
-                  {isAdmin ? (
+                  {isAdmin && accountStatusRow !== "DELETED" ? (
                     <>
                       <motion.button
                         type="button"
@@ -476,20 +523,6 @@ const Students = () => {
                       >
                         {student.studyStatus === "ON_LEAVE" ? "Học lại" : "Bảo lưu"}
                       </motion.button>
-                      <motion.button
-                        type="button"
-                        whileHover={{ scale: 1.08 }}
-                        whileTap={{ scale: 0.95 }}
-                        onClick={() =>
-                          void api.patch(`admin/students/${student.id}/account`, {
-                            accountStatus: "DELETED",
-                          }).then(loadStudents)
-                        }
-                        className="rounded-lg px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100"
-                        title="Đánh dấu tài khoản đã xóa"
-                      >
-                        Xóa TK
-                      </motion.button>
                     </>
                   ) : null}
                   <motion.button
@@ -507,25 +540,56 @@ const Students = () => {
                     whileHover={{ scale: 1.08 }}
                     whileTap={{ scale: 0.95 }}
                     onClick={() => handleEditStudent(student)}
-                    className="rounded-lg p-2 text-gray-600 hover:bg-emerald-50 hover:text-emerald-700"
-                    title="Chỉnh sửa"
+                    disabled={accountStatusRow === "DELETED"}
+                    className="rounded-lg p-2 text-gray-600 hover:bg-emerald-50 hover:text-emerald-700 disabled:pointer-events-none disabled:opacity-35"
+                    title={accountStatusRow === "DELETED" ? "Không sửa khi đang trong thùng rác" : "Chỉnh sửa"}
                   >
                     <Edit className="h-4 w-4" />
                   </motion.button>
-                  <motion.button
-                    type="button"
-                    whileHover={{ scale: 1.08 }}
-                    whileTap={{ scale: 0.95 }}
-                    onClick={() => handleDeleteStudent(student.id)}
-                    className="rounded-lg p-2 text-gray-600 hover:bg-red-50 hover:text-red-600"
-                    title="Xóa"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </motion.button>
+                  {accountStatusRow !== "DELETED" ? (
+                    <motion.button
+                      type="button"
+                      whileHover={{ scale: 1.08 }}
+                      whileTap={{ scale: 0.95 }}
+                      onClick={() => void handleTrashStudent(student)}
+                      className="rounded-lg p-2 text-gray-600 hover:bg-red-50 hover:text-red-600"
+                      title={
+                        canSoftTrashStudentAccount
+                          ? "Chuyển vào thùng rác (xóa tài khoản)"
+                          : "Xóa hồ sơ học sinh"
+                      }
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </motion.button>
+                  ) : canSoftTrashStudentAccount ? (
+                    <>
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.08 }}
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() => void handleRestoreStudent(student)}
+                        className="rounded-lg p-2 text-gray-600 hover:bg-emerald-50 hover:text-emerald-700"
+                        title="Khôi phục tài khoản"
+                      >
+                        <Undo2 className="h-4 w-4" />
+                      </motion.button>
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.08 }}
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() => void handlePermanentDeleteStudent(student)}
+                        className="rounded-lg p-2 text-gray-600 hover:bg-red-50 hover:text-red-700"
+                        title="Xóa vĩnh viễn khỏi hệ thống"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </motion.button>
+                    </>
+                  ) : null}
                 </div>
               </TableCell>
             </TableRow>
-          ))}
+            );
+          })}
         </TableBody>
       </Table>
 
@@ -563,8 +627,7 @@ const Students = () => {
               />
               <div className="min-w-0 flex-1">
                 <h3 className="text-xl font-semibold text-gray-900">{viewingStudent.name}</h3>
-                <p className="text-gray-600">Lớp {viewingStudent.className}</p>
-                <p className="mt-1 font-mono text-sm text-gray-700">Mã HS: {viewingStudent.studentCode}</p>
+                <p className="text-sm text-gray-600">Lớp {viewingStudent.className}</p>
                 {viewingStudent.intakeYear != null ? (() => {
                   const range = getSchoolYearRange(viewingStudent.intakeYear, viewingStudent.className);
                   return range ? <p className="text-sm text-gray-600">Khóa {range.start} - {range.end}</p> : null;
@@ -648,7 +711,7 @@ const Students = () => {
         {resetTarget ? (
           <div className="space-y-4">
             <p className="text-sm text-gray-600">
-              Học sinh: <strong>{resetTarget.name}</strong> ({resetTarget.studentCode})
+              Học sinh: <strong>{resetTarget.name}</strong> — <span className="text-gray-500">{resetTarget.email}</span>
             </p>
             <label className="block text-sm font-medium text-gray-700">
               Mật khẩu mới (tối thiểu 8 ký tự)

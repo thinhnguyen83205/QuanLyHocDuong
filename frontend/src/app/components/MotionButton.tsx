@@ -4,8 +4,16 @@ import { cn } from "./ui/utils";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
+type ConflictingMotionHandlers =
+  | "onAnimationStart"
+  | "onAnimationEnd"
+  | "onAnimationIteration"
+  | "onDrag"
+  | "onDragStart"
+  | "onDragEnd";
+
 export interface MotionButtonProps
-  extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">,
+  extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | ConflictingMotionHandlers>,
     Pick<HTMLMotionProps<"button">, "whileHover" | "whileTap"> {
   variant?: Variant;
   children: ReactNode;

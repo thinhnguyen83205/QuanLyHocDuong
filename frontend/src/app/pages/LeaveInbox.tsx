@@ -2,17 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { Card } from "../components/Card";
 import { MotionButton } from "../components/MotionButton";
 import { api } from "../../lib/api";
+import { extractApiErrorMessage } from "../../lib/httpError";
+import { leaveStatusColor } from "../../lib/status";
 
-interface LeaveRow {
-  id: number;
-  studentId: number;
-  startDate: string;
-  endDate: string | null;
-  reason: string;
-  status: string;
-  student?: { id: number; name: string; studentCode: string; classId: number | null };
-  parent?: { id: number; fullName: string; phone: string; user?: { email: string } };
-}
+import type { LeaveRow } from "@/types";
 
 const LeaveInbox = () => {
   const [items, setItems] = useState<LeaveRow[]>([]);
@@ -44,11 +37,7 @@ const LeaveInbox = () => {
       });
       await load();
     } catch (ex: unknown) {
-      const m =
-        typeof ex === "object" && ex && "response" in ex
-          ? String((ex as { response?: { data?: { message?: string } } }).response?.data?.message || "")
-          : "";
-      setErr(m || "Duyệt thất bại.");
+      setErr(extractApiErrorMessage(ex) || "Duyệt thất bại.");
     }
   };
 
@@ -91,17 +80,7 @@ const LeaveInbox = () => {
                       </p>
                     ) : null}
                   </div>
-                  <span
-                    className={
-                      r.status === "APPROVED"
-                        ? "text-green-700"
-                        : r.status === "REJECTED"
-                          ? "text-red-600"
-                          : "text-amber-700"
-                    }
-                  >
-                    {r.status}
-                  </span>
+                  <span className={leaveStatusColor(r.status)}>{r.status}</span>
                 </div>
                 {r.status === "PENDING" ? (
                   <div className="mt-3 flex flex-wrap items-end gap-2">

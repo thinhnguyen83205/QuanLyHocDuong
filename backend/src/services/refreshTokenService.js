@@ -75,7 +75,6 @@ async function revokeAllForUser(userId) {
 }
 
 module.exports = {
-  hashRefreshToken,
   createRefreshToken,
   consumeRefreshTokenAndLoadUser,
   revokeByRaw,

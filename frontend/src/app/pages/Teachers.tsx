@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { motion } from "framer-motion";
 import { Link } from "react-router";
 import { Plus, Search, Edit, Trash2, Eye, Mail, Phone, Printer } from "lucide-react";
 import Modal from "../components/Modal";
@@ -9,29 +8,7 @@ import { MotionButton } from "../components/MotionButton";
 import { api } from "../../lib/api";
 import { alertApiError } from "../../lib/httpError";
 
-interface Teacher {
-  id: number;
-  teacherCode: string;
-  name: string;
-  email: string;
-  phone: string;
-  subject: string;
-  dateOfBirth: string;
-  gender: string;
-  address: string;
-  qualifications: string;
-  workStatus?: "TEACHING" | "ON_LEAVE";
-  isDepartmentHead?: boolean;
-  departmentSubject?: string;
-  assignedClasses: string[];
-  avatar: string;
-  /** Đường dẫn tương đối /uploads/... — QR nhận diện (không dùng đăng nhập) */
-  qrCodeUrl?: string | null;
-  /** URL đầy đủ trùng nội dung QR — mở trên điện thoại khi cần */
-  publicProfileUrl?: string | null;
-  accountStatus?: "ACTIVE" | "BANNED" | "DELETED";
-  accountActive?: boolean;
-}
+import type { Teacher, WorkStatus } from "@/types";
 
 interface SubjectOption {
   name: string;
@@ -78,6 +55,7 @@ const Teachers = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTeacher, setEditingTeacher] = useState<Teacher | null>(null);
   const [viewingTeacher, setViewingTeacher] = useState<Teacher | null>(null);
+  const [workStatusSavingIds, setWorkStatusSavingIds] = useState<Set<number>>(() => new Set());
 
   const subjects = useMemo(() => {
     const set = new Set([...subjectOptions, ...teachers.map((t) => t.subject)].filter(Boolean));
@@ -89,7 +67,7 @@ const Teachers = () => {
     const matchesSearch =
       teacher.name.toLowerCase().includes(q) ||
       teacher.email.toLowerCase().includes(q) ||
-      (teacher.teacherCode && teacher.teacherCode.toLowerCase().includes(q));
+      teacher.subject.toLowerCase().includes(q);
     const matchesSubject = selectedSubject === "all" || teacher.subject === selectedSubject;
     const st = teacher.accountStatus || "ACTIVE";
     const matchesStatus = selectedStatus === "all" || st === selectedStatus;
@@ -122,6 +100,22 @@ const Teachers = () => {
     setViewingTeacher(teacher);
   };
 
+  const patchTeacherWorkStatus = async (teacherId: number, workStatus: WorkStatus) => {
+    setWorkStatusSavingIds((prev) => new Set(prev).add(teacherId));
+    try {
+      await api.patch(`teachers/${teacherId}`, { workStatus });
+      await loadTeachers();
+    } catch (err) {
+      alertApiError(err, "Không cập nhật được trạng thái công tác.", "Công tác");
+    } finally {
+      setWorkStatusSavingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(teacherId);
+        return next;
+      });
+    }
+  };
+
   const handleSaveTeacher = async (teacherData: Partial<Teacher> | FormData) => {
     try {
       if (editingTeacher) {
@@ -137,7 +131,7 @@ const Teachers = () => {
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex w-full min-w-0 flex-col gap-6">
       {loading ? <p className="text-sm text-gray-600">Đang tải dữ liệu từ API…</p> : null}
 
       <div className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
@@ -152,15 +146,15 @@ const Teachers = () => {
       </div>
 
       <Card hover={false}>
-        <div className="flex flex-col gap-6 md:flex-row md:flex-wrap">
+        <div className="flex flex-col gap-6 md:flex-row md:flex-wrap md:items-center">
           <div className="relative min-w-0 flex-1">
             <Search className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
             <input
               type="text"
-              placeholder="Tìm kiếm theo tên, email..."
+              placeholder="Tìm theo tên, email, môn…"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full rounded-xl border border-gray-200 py-2.5 pl-10 pr-4 outline-none focus:border-primary/40 focus:ring-2 focus:ring-primary/25"
+              className="w-full rounded-xl border border-gray-200 py-2.5 pl-10 pr-4 outline-none transition-shadow focus:border-primary/40 focus:ring-2 focus:ring-primary/25"
             />
           </div>
           <select
@@ -180,7 +174,7 @@ const Teachers = () => {
             onChange={(e) => setSelectedStatus(e.target.value as typeof selectedStatus)}
             className="rounded-xl border border-gray-200 px-4 py-2.5 outline-none focus:ring-2 focus:ring-primary/25 md:min-w-[200px]"
           >
-            <option value="all">Mọi trạng thái</option>
+            <option value="all">Mọi trạng thái tài khoản</option>
             <option value="ACTIVE">Hoạt động</option>
             <option value="BANNED">Bị ban</option>
             <option value="DELETED">Đã xóa tài khoản</option>
@@ -192,162 +186,152 @@ const Teachers = () => {
           >
             <option value="all">Mọi trạng thái công tác</option>
             <option value="TEACHING">Đang giảng dạy</option>
-            <option value="ON_LEAVE">Bảo lưu / tạm nghỉ</option>
+            <option value="ON_LEAVE">Nghỉ dạy</option>
           </select>
         </div>
       </Card>
 
-      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-        {filteredTeachers.map((teacher) => (
-          <Card key={teacher.id} className="!p-0 overflow-hidden">
-            <div className="h-24 bg-gradient-to-r from-primary to-indigo-600" />
-            <div className="px-6 pb-6">
-              <div className="-mt-12 mb-4 flex justify-center">
-                <img
-                  src={teacher.avatar}
-                  alt=""
-                  className="h-24 w-24 rounded-full border-4 border-white object-cover shadow-lg ring-2 ring-gray-100"
-                />
-              </div>
+      <ul className="flex w-full min-w-0 flex-col gap-3">
+        {filteredTeachers.map((teacher) => {
+          const acc = teacher.accountStatus || "ACTIVE";
+          const work = teacher.workStatus || "TEACHING";
+          return (
+            <li key={teacher.id}>
+              <article className="flex flex-col gap-3 rounded-xl border border-gray-200/90 bg-white p-4 shadow-sm transition-[box-shadow,border-color] hover:border-primary/25 hover:shadow-md sm:flex-row sm:items-center sm:gap-4">
+                <div className="flex min-w-0 flex-1 gap-3">
+                  <img
+                    src={teacher.avatar || "https://placehold.co/112x112/e2e8f0/64748b?text=GV"}
+                    alt=""
+                    className="h-14 w-14 shrink-0 rounded-full object-cover ring-2 ring-gray-100"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                      <h3 className="truncate text-base font-semibold text-gray-900">{teacher.name}</h3>
+                      <span className="shrink-0 rounded-md bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+                        {teacher.subject}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-gray-500">
+                      {teacher.isDepartmentHead ? (
+                        <span className="rounded bg-violet-50 px-1.5 py-0.5 font-medium text-violet-800">
+                          Trưởng BM {teacher.departmentSubject || teacher.subject}
+                        </span>
+                      ) : (
+                        <span>Giáo viên bộ môn</span>
+                      )}
+                      <span className="text-gray-300">·</span>
+                      {acc === "DELETED" ? (
+                        <span className="text-gray-600">Đã xóa TK</span>
+                      ) : acc === "BANNED" ? (
+                        <span className="text-rose-700">Bị ban</span>
+                      ) : (
+                        <span className="text-emerald-700">Hoạt động</span>
+                      )}
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <label htmlFor={`work-${teacher.id}`} className="text-xs font-medium text-gray-500">
+                        Công tác
+                      </label>
+                      <select
+                        id={`work-${teacher.id}`}
+                        value={work}
+                        disabled={acc === "DELETED" || workStatusSavingIds.has(teacher.id)}
+                        onChange={(e) => {
+                          const v = e.target.value as WorkStatus;
+                          if (v === work) return;
+                          void patchTeacherWorkStatus(teacher.id, v);
+                        }}
+                        className="min-w-[10.5rem] rounded-lg border border-gray-200 bg-white py-1.5 pl-2 pr-7 text-xs font-medium text-gray-800 outline-none focus:border-primary/45 focus:ring-2 focus:ring-primary/15 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <option value="TEACHING">Đang giảng dạy</option>
+                        <option value="ON_LEAVE">Nghỉ dạy</option>
+                      </select>
+                    </div>
+                    <div className="mt-2 space-y-1 text-sm text-gray-600">
+                      <div className="flex items-center gap-2">
+                        <Mail className="h-3.5 w-3.5 shrink-0 text-gray-400" />
+                        <span className="truncate">{teacher.email}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Phone className="h-3.5 w-3.5 shrink-0 text-gray-400" />
+                        <span className="truncate">{teacher.phone || "—"}</span>
+                      </div>
+                    </div>
+                    {teacher.assignedClasses.length > 0 ? (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {teacher.assignedClasses.slice(0, 6).map((cls, idx) => (
+                          <span
+                            key={idx}
+                            className="rounded-md border border-gray-200/80 bg-gray-50 px-1.5 py-0.5 text-[11px] font-medium text-gray-700"
+                          >
+                            {cls}
+                          </span>
+                        ))}
+                        {teacher.assignedClasses.length > 6 ? (
+                          <span className="self-center text-[11px] text-gray-400">
+                            +{teacher.assignedClasses.length - 6}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-[11px] text-gray-400">Chưa gán lớp phụ trách</p>
+                    )}
+                  </div>
+                </div>
 
-              <div className="mb-4 text-center">
-                <h3 className="mb-1 text-xl font-semibold text-gray-900">{teacher.name}</h3>
-                <p className="mb-1 rounded-lg bg-gray-50 px-2 py-1 font-mono text-sm font-semibold tracking-wide text-gray-800">
-                  {teacher.teacherCode}
-                </p>
-                <p className="mb-2 text-[11px] text-gray-500">Mã giáo viên</p>
-                {teacher.qrCodeUrl ? (
-                  <div className="mx-auto mb-2 flex justify-center">
+                <div className="flex shrink-0 flex-row items-center justify-between gap-3 border-t border-gray-100 pt-3 sm:flex-col sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0">
+                  {teacher.qrCodeUrl ? (
                     <img
                       src={teacher.qrCodeUrl}
                       alt=""
-                      className="h-20 w-20 rounded-lg border border-gray-200 bg-white p-1 object-contain shadow-sm"
+                      className="h-12 w-12 rounded-md border border-gray-200 bg-white p-0.5 object-contain"
                     />
-                  </div>
-                ) : (
-                  <p className="mb-2 text-[11px] text-amber-700">Chưa có file QR trên server</p>
-                )}
-                {teacher.publicProfileUrl ? (
-                  <div className="mb-2 rounded-lg border border-dashed border-amber-200 bg-amber-50/90 px-2 py-2 text-left text-[10px] leading-snug text-amber-950">
-                    <p className="font-medium">Mở trên điện thoại (cùng Wi‑Fi):</p>
-                    <a
-                      href={teacher.publicProfileUrl}
+                  ) : (
+                    <span className="hidden text-[10px] text-amber-700 sm:block sm:max-w-[4.5rem] sm:text-center">
+                      Chưa có QR
+                    </span>
+                  )}
+                  <div className="flex items-center gap-1">
+                    <Link
+                      to={`/teachers/${teacher.id}/card`}
                       target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-1 block break-all font-mono text-[10px] text-primary underline"
+                      rel="noreferrer"
+                      title="In thẻ"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-gray-200 text-gray-600 transition-colors hover:bg-gray-50 hover:text-gray-900"
                     >
-                      {teacher.publicProfileUrl}
-                    </a>
-                    <p className="mt-1 text-[9px] text-amber-900/90">
-                      QR chứa đúng link này. Quét bằng điện thoại mà trống: điện thoại không hiểu{" "}
-                      <span className="font-mono">localhost</span> — trong{" "}
-                      <code className="rounded bg-white/80 px-0.5">backend/.env</code> đặt ví dụ{" "}
-                      <code className="rounded bg-white/80 px-0.5">PUBLIC_APP_URL=http://192.168.1.5:5173</code>{" "}
-                      (IP Wi‑Fi của máy bạn; cổng Vite mặc định 5173), khởi động lại backend, F5 trang Quản lý GV.
-                    </p>
+                      <Printer className="h-4 w-4" />
+                    </Link>
+                    <button
+                      type="button"
+                      title="Xem nhanh"
+                      onClick={() => handleViewTeacher(teacher)}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-gray-200 text-gray-600 transition-colors hover:bg-gray-50 hover:text-gray-900"
+                    >
+                      <Eye className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Sửa"
+                      onClick={() => handleEditTeacher(teacher)}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-primary/25 bg-primary/5 text-primary transition-colors hover:bg-primary/10"
+                    >
+                      <Edit className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Xóa"
+                      onClick={() => handleDeleteTeacher(teacher.id)}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-red-100 text-red-600 transition-colors hover:bg-red-50"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
-                ) : null}
-                <span className="inline-block rounded-full bg-primary/10 px-3 py-1 text-sm font-medium text-primary">
-                  {teacher.subject}
-                </span>
-                <div className="mt-1">
-                  {teacher.isDepartmentHead ? (
-                    <span className="inline-block rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-800">
-                      Trưởng bộ môn {teacher.departmentSubject || teacher.subject}
-                    </span>
-                  ) : (
-                    <span className="inline-block rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">
-                      Giáo viên bộ môn {teacher.subject}
-                    </span>
-                  )}
                 </div>
-                <div className="mt-2">
-                  {(teacher.accountStatus || "ACTIVE") === "DELETED" ? (
-                    <span className="inline-block rounded-full bg-gray-200 px-2 py-0.5 text-xs font-medium text-gray-700">Đã xóa</span>
-                  ) : (teacher.accountStatus || "ACTIVE") === "BANNED" ? (
-                    <span className="inline-block rounded-full bg-rose-100 px-2 py-0.5 text-xs font-medium text-rose-800">Bị ban</span>
-                  ) : (
-                    <span className="inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">Hoạt động</span>
-                  )}
-                </div>
-                <div className="mt-1">
-                  {teacher.workStatus === "ON_LEAVE" ? (
-                    <span className="inline-block rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-800">
-                      Bảo lưu / tạm nghỉ
-                    </span>
-                  ) : (
-                    <span className="inline-block rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800">
-                      Đang giảng dạy
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div className="mb-4 space-y-2">
-                <div className="flex items-center gap-2 text-sm text-gray-600">
-                  <Mail className="h-4 w-4 shrink-0 text-gray-400" />
-                  <span className="truncate">{teacher.email}</span>
-                </div>
-                <div className="flex items-center gap-2 text-sm text-gray-600">
-                  <Phone className="h-4 w-4 shrink-0 text-gray-400" />
-                  <span>{teacher.phone}</span>
-                </div>
-              </div>
-
-              <div className="mb-4">
-                <p className="mb-2 text-xs text-gray-500">Lớp phụ trách:</p>
-                <div className="flex flex-wrap gap-2">
-                  {teacher.assignedClasses.map((cls, idx) => (
-                    <span key={idx} className="rounded-lg bg-gray-100 px-2 py-0.5 text-xs text-gray-700">
-                      {cls}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex gap-2">
-                <Link
-                  to={`/teachers/${teacher.id}/card`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-                  title="In thẻ GV"
-                >
-                  <Printer className="h-4 w-4" />
-                  Thẻ
-                </Link>
-                <MotionButton
-                  type="button"
-                  variant="secondary"
-                  className="flex-1 !py-2"
-                  onClick={() => handleViewTeacher(teacher)}
-                >
-                  <Eye className="h-4 w-4" />
-                  Xem
-                </MotionButton>
-                <MotionButton
-                  type="button"
-                  variant="primary"
-                  className="flex-1 !bg-primary/10 !text-primary !shadow-none hover:!bg-primary/15"
-                  onClick={() => handleEditTeacher(teacher)}
-                >
-                  <Edit className="h-4 w-4" />
-                  Sửa
-                </MotionButton>
-                <motion.button
-                  type="button"
-                  whileHover={{ scale: 1.05 }}
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => handleDeleteTeacher(teacher.id)}
-                  className="rounded-xl border border-red-200 px-3 py-2 text-red-600 hover:bg-red-50"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </motion.button>
-              </div>
-            </div>
-          </Card>
-        ))}
-      </div>
+              </article>
+            </li>
+          );
+        })}
+      </ul>
 
       {filteredTeachers.length === 0 ? (
         <Card hover={false} className="py-12 text-center">
@@ -358,7 +342,7 @@ const Teachers = () => {
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title={editingTeacher ? "Chỉnh sửa giáo viên" : "Thêm giáo viên mới"}
+        title={editingTeacher ? "Sửa giáo viên" : "Thêm giáo viên"}
         size="full"
       >
         <TeacherForm
@@ -373,88 +357,84 @@ const Teachers = () => {
       <Modal
         isOpen={viewingTeacher !== null}
         onClose={() => setViewingTeacher(null)}
-        title="Thông tin chi tiết giáo viên"
+        title="Chi tiết giáo viên"
       >
         {viewingTeacher && (
-          <div className="flex flex-col gap-6">
-            <div className="flex flex-col gap-4 border-b border-gray-200 pb-6 sm:flex-row sm:items-start">
-              <img src={viewingTeacher.avatar} alt="" className="h-20 w-20 shrink-0 rounded-full object-cover ring-2 ring-gray-100" />
+          <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+              <img
+                src={viewingTeacher.avatar || "https://placehold.co/128x128/e2e8f0/64748b?text=GV"}
+                alt=""
+                className="h-16 w-16 shrink-0 rounded-full object-cover ring-2 ring-gray-100"
+              />
               <div className="min-w-0 flex-1">
-                <h3 className="text-xl font-semibold text-gray-900">{viewingTeacher.name}</h3>
-                <p className="mt-1 text-xs text-gray-500">Mã giáo viên</p>
-                <p className="font-mono text-lg font-semibold tracking-wide text-primary">{viewingTeacher.teacherCode}</p>
-                {viewingTeacher.isDepartmentHead ? (
-                  <p className="text-gray-600">
-                    Trưởng bộ môn {viewingTeacher.departmentSubject || viewingTeacher.subject}
-                  </p>
-                ) : (
-                  <p className="text-gray-600">Giáo viên bộ môn {viewingTeacher.subject}</p>
-                )}
-              </div>
-              <div className="flex shrink-0 flex-col items-center rounded-xl border border-gray-200 bg-gray-50/80 p-3 sm:items-stretch">
-                <p className="mb-2 text-center text-xs font-medium text-gray-600">QR nhận diện</p>
-                <p className="mb-2 text-center text-[10px] leading-tight text-gray-500">
-                  Không dùng để đăng nhập — chỉ hiển thị mã GV
+                <h3 className="text-lg font-semibold text-gray-900">{viewingTeacher.name}</h3>
+                <p className="mt-0.5 break-all text-sm text-gray-600">{viewingTeacher.email}</p>
+                <p className="mt-2 text-sm text-gray-700">
+                  {viewingTeacher.isDepartmentHead
+                    ? `Trưởng bộ môn ${viewingTeacher.departmentSubject || viewingTeacher.subject}`
+                    : `Giáo viên — ${viewingTeacher.subject}`}
                 </p>
+              </div>
+              <div className="flex shrink-0 flex-col items-center rounded-lg border border-gray-200 bg-gray-50/90 p-2 sm:items-stretch">
+                <p className="mb-1.5 text-center text-[10px] font-medium uppercase tracking-wide text-gray-500">QR</p>
                 {viewingTeacher.qrCodeUrl ? (
                   <img
                     src={viewingTeacher.qrCodeUrl}
-                    alt={`QR ${viewingTeacher.teacherCode}`}
-                    className="mx-auto h-36 w-36 rounded-lg border border-white bg-white p-1 object-contain shadow-sm"
+                    alt=""
+                    className="mx-auto h-24 w-24 rounded-md border border-white bg-white p-0.5 object-contain"
                   />
                 ) : (
-                  <p className="max-w-[140px] text-center text-xs text-amber-800">
-                    Chưa có ảnh QR. Thêm giáo viên mới sẽ tự tạo; giáo viên cũ cần chạy seed hoặc cập nhật backend.
-                  </p>
+                  <p className="max-w-[10rem] text-center text-[11px] text-amber-800">Chưa có ảnh QR.</p>
                 )}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3">
-                <label className="text-xs font-medium uppercase tracking-wide text-gray-500">Ngày sinh</label>
-                <p className="mt-1 font-medium text-gray-900">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="rounded-lg border border-gray-100 bg-gray-50/80 px-3 py-2">
+                <p className="text-[10px] font-medium uppercase tracking-wide text-gray-500">Ngày sinh</p>
+                <p className="mt-0.5 text-sm font-medium text-gray-900">
                   {new Date(viewingTeacher.dateOfBirth).toLocaleDateString("vi-VN")}
                 </p>
               </div>
-              <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3">
-                <label className="text-xs font-medium uppercase tracking-wide text-gray-500">Giới tính</label>
-                <p className="mt-1 font-medium text-gray-900">{viewingTeacher.gender}</p>
+              <div className="rounded-lg border border-gray-100 bg-gray-50/80 px-3 py-2">
+                <p className="text-[10px] font-medium uppercase tracking-wide text-gray-500">Giới tính</p>
+                <p className="mt-0.5 text-sm font-medium text-gray-900">{viewingTeacher.gender}</p>
               </div>
-              <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3 md:col-span-2">
-                <label className="text-xs font-medium uppercase tracking-wide text-gray-500">Email</label>
-                <p className="mt-1 break-all font-medium text-gray-900">{viewingTeacher.email}</p>
+              <div className="rounded-lg border border-gray-100 bg-gray-50/80 px-3 py-2 sm:col-span-2">
+                <p className="text-[10px] font-medium uppercase tracking-wide text-gray-500">Số điện thoại</p>
+                <p className="mt-0.5 text-sm font-medium text-gray-900">{viewingTeacher.phone}</p>
               </div>
-              <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3">
-                <label className="text-xs font-medium uppercase tracking-wide text-gray-500">Số điện thoại</label>
-                <p className="mt-1 font-medium text-gray-900">{viewingTeacher.phone}</p>
+              <div className="rounded-lg border border-gray-100 bg-gray-50/80 px-3 py-2 sm:col-span-2">
+                <p className="text-[10px] font-medium uppercase tracking-wide text-gray-500">Trình độ</p>
+                <p className="mt-0.5 text-sm font-medium text-gray-900">{viewingTeacher.qualifications || "—"}</p>
               </div>
-              <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3">
-                <label className="text-xs font-medium uppercase tracking-wide text-gray-500">Trình độ</label>
-                <p className="mt-1 font-medium text-gray-900">{viewingTeacher.qualifications}</p>
+              <div className="rounded-lg border border-gray-100 bg-gray-50/80 px-3 py-2 sm:col-span-2">
+                <p className="text-[10px] font-medium uppercase tracking-wide text-gray-500">Địa chỉ</p>
+                <p className="mt-0.5 text-sm font-medium text-gray-900">{viewingTeacher.address || "—"}</p>
               </div>
-              <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3 md:col-span-2">
-                <label className="text-xs font-medium uppercase tracking-wide text-gray-500">Địa chỉ</label>
-                <p className="mt-1 font-medium text-gray-900">{viewingTeacher.address}</p>
-              </div>
-              <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3 md:col-span-2">
-                <label className="text-xs font-medium uppercase tracking-wide text-gray-500">Lớp phụ trách</label>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {viewingTeacher.assignedClasses.map((cls, idx) => (
-                    <span key={idx} className="rounded-full bg-primary/10 px-3 py-1 text-sm text-primary">
-                      {cls}
-                    </span>
-                  ))}
+              <div className="rounded-lg border border-gray-100 bg-gray-50/80 px-3 py-2 sm:col-span-2">
+                <p className="text-[10px] font-medium uppercase tracking-wide text-gray-500">Lớp phụ trách</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {viewingTeacher.assignedClasses.length ? (
+                    viewingTeacher.assignedClasses.map((cls, idx) => (
+                      <span key={idx} className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+                        {cls}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-sm text-gray-500">—</span>
+                  )}
                 </div>
               </div>
             </div>
 
-            <div className="flex flex-wrap justify-end gap-3 border-t border-gray-200 pt-4">
+            <div className="flex flex-wrap justify-end gap-2 border-t border-gray-100 pt-4">
               <Link
                 to={`/teachers/${viewingTeacher.id}/card`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center rounded-xl border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                className="inline-flex items-center rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
               >
                 <Printer className="mr-2 h-4 w-4" />
                 In thẻ

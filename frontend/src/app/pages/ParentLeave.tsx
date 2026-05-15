@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Card } from "../components/Card";
 import { MotionButton } from "../components/MotionButton";
 import { api } from "../../lib/api";
+import { extractApiErrorMessage } from "../../lib/httpError";
+import { leaveStatusColor } from "../../lib/status";
 
 interface MyStudent {
   linkId: number;
@@ -13,16 +15,7 @@ interface MyProfile {
   students: MyStudent[];
 }
 
-interface LeaveRow {
-  id: number;
-  studentId: number;
-  startDate: string;
-  endDate: string | null;
-  session: string | null;
-  reason: string;
-  status: string;
-  student?: { id: number; name: string; studentCode: string };
-}
+import type { LeaveRow } from "@/types";
 
 const ParentLeave = () => {
   const [students, setStudents] = useState<MyStudent[]>([]);
@@ -72,11 +65,7 @@ const ParentLeave = () => {
       setEndDate("");
       await load();
     } catch (ex: unknown) {
-      const m =
-        typeof ex === "object" && ex && "response" in ex
-          ? String((ex as { response?: { data?: { message?: string } } }).response?.data?.message || "")
-          : "";
-      setErr(m || "Gửi đơn thất bại.");
+      setErr(extractApiErrorMessage(ex) || "Gửi đơn thất bại.");
     }
   };
 
@@ -162,17 +151,7 @@ const ParentLeave = () => {
                     {r.student?.name ?? "HS"} · {r.startDate}
                     {r.endDate && r.endDate !== r.startDate ? ` → ${r.endDate}` : ""}
                   </span>
-                  <span
-                    className={
-                      r.status === "APPROVED"
-                        ? "text-green-700"
-                        : r.status === "REJECTED"
-                          ? "text-red-600"
-                          : "text-amber-700"
-                    }
-                  >
-                    {r.status}
-                  </span>
+                  <span className={leaveStatusColor(r.status)}>{r.status}</span>
                 </div>
                 <p className="mt-1 text-gray-600">{r.reason}</p>
               </li>

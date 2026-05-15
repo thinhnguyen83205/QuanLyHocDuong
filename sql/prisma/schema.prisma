@@ -1,26 +1,6 @@
-// =============================================================================
 // Quản Lý Trường Học — Prisma schema (PostgreSQL)
-// =============================================================================
-// Quan hệ chính:
-// - Role 1—n User: mỗi user thuộc một role; phân quyền tập trung ở Role.
-// - User 1—1 Student | 1—1 Teacher | 1—1 Parent: một tài khoản chỉ một hồ sơ theo role;
-//   ràng buộc XOR do tầng ứng dụng + role.
-// - Class n—1 Teacher (GVCN): trường teacherId là giáo viên chủ nhiệm lớp;
-//   một giáo viên có thể chủ nhiệm nhiều lớp.
-// - Student n—1 Class: học sinh thuộc tối đa một lớp (classId nullable).
-// - Subject n—1 Teacher: mỗi bản ghi môn gán một giáo viên phụ trách;
-//   một giáo viên có thể phụ trách nhiều môn.
-// - Schedule n—1 Class, n—1 Subject, n—1 Teacher: TKB gắn lớp + môn + giáo
-//   viên dạy + khung giờ.
-// - Score n—1 Student, n—1 Subject: điểm theo cặp (học sinh, môn), unique.
-//
-// Trường Score.average:
-// - Prisma không hỗ trợ cột GENERATED trong file schema. Cách làm khuyến nghị:
-//   (1) Middleware Prisma / service: trước khi create/update Score, set average
-//       theo công thức (ví dụ trọng số: (score15*1 + scoreMid*2 + scoreFinal*3)/6
-//       hoặc trung bình cộng khi đủ 3 cột).
-//   (2) Hoặc migration SQL thủ công: ADD COLUMN ... GENERATED ALWAYS AS (...) STORED.
-// =============================================================================
+// Lưu ý: Prisma chưa khai báo được cột GENERATED trong schema, nên `Score.average`
+// được tính ở tầng ứng dụng (service/middleware) hoặc migration SQL thủ công.
 
 generator client {
   provider = "prisma-client-js"
@@ -144,36 +124,44 @@ model Role {
 
 /// Tài khoản đăng nhập — n User — 1 Role
 model User {
-  id        Int      @id @default(autoincrement())
-  email     String   @unique
-  password  String
+  id                      Int                        @id @default(autoincrement())
+  email                   String                     @unique
+  password                String
   /// bcrypt (hoặc hash SHA-256 cũ — sẽ nâng cấp khi đăng nhập thành công)
-  lastLoginAt DateTime?
+  lastLoginAt             DateTime?
   /// true = bắt buộc đổi mật khẩu (ví dụ mật khẩu mặc định từ CCCD)
-  mustChangePassword Boolean @default(false)
-  accountStatus AccountStatus @default(ACTIVE)
+  mustChangePassword      Boolean                    @default(false)
+  accountStatus           AccountStatus              @default(ACTIVE)
+  /// Thời điểm chuyển sang DELETED (thùng rác) — dùng xóa vĩnh viễn tự động sau 30 ngày
+  accountDeletedAt        DateTime?
   /// false = khóa đăng nhập (chỉ admin bật lại)
-  isActive    Boolean  @default(true)
-  roleId    Int
-  role      Role     @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  isActive                Boolean                    @default(true)
+  roleId                  Int
+  role                    Role                       @relation(fields: [roleId], references: [id], onDelete: Restrict)
   /// Hồ sơ học sinh (tối đa một), khi user là học sinh
-  student   Student?
+  student                 Student?
   /// Hồ sơ giáo viên (tối đa một), khi user là giáo viên
-  teacher   Teacher?
+  teacher                 Teacher?
   /// Hồ sơ phụ huynh (tối đa một), khi user là PARENT
-  parent    Parent?
-  sentClassNotifications ClassNotification[] @relation("ClassNotificationSender")
-  notificationReads    NotificationRead[]
-  teacherCheckInsRecorded TeacherCheckIn[] @relation("TeacherCheckInRecorder")
-  createdAchievements Achievement[] @relation("AchievementCreatedBy")
-  refreshTokens       RefreshToken[]
-  auditLogs           AuditLog[]
-  reviewedLeaves      LeaveRequest[] @relation("LeaveReviewedBy")
-  gradeAppealsFiled   GradeAppeal[] @relation("GradeAppealRequester")
-  gradeAppealsReviewed GradeAppeal[] @relation("GradeAppealReviewer")
+  parent                  Parent?
+  sentClassNotifications       ClassNotification[]            @relation("ClassNotificationSender")
+  sentSchoolWideNotifications  SchoolWideNotification[]       @relation("SchoolWideNotificationSender")
+  notificationReads            NotificationRead[]
+  schoolWideNotificationReads  SchoolWideNotificationRead[]
+  teacherCheckInsRecorded TeacherCheckIn[]           @relation("TeacherCheckInRecorder")
+  createdAchievements     Achievement[]              @relation("AchievementCreatedBy")
+  refreshTokens           RefreshToken[]
+  auditLogs               AuditLog[]
+  reviewedLeaves          LeaveRequest[]             @relation("LeaveReviewedBy")
+  gradeAppealsFiled       GradeAppeal[]              @relation("GradeAppealRequester")
+  gradeAppealsReviewed    GradeAppeal[]              @relation("GradeAppealReviewer")
+  gradeLocksCreated       StudentSemesterGradeLock[] @relation("GradeLockCreatedBy")
+  scheduleHistoryActs     ScheduleHistory[]          @relation("ScheduleHistoryActor")
+  weeklyHighlightsUpdated StudentWeeklyHighlight[]   @relation("WeeklyHighlightUpdatedBy")
 
   @@index([roleId])
   @@index([isActive])
+  @@index([accountStatus, accountDeletedAt])
 }
 
 /// Refresh token (opaque) — lưu hash SHA-256, client chỉ nhận token gốc một lần khi đăng nhập / refresh
@@ -231,42 +219,44 @@ model TeacherCounter {
 
 /// Học sinh — 1—1 User; n—1 Class (optional)
 model Student {
-  id           Int      @id @default(autoincrement())
+  id                 Int                        @id @default(autoincrement())
   /// Mã định danh in trên QR điểm danh (duy nhất): HS + YY + MAJOR + 4 số
-  studentCode  String   @unique
+  studentCode        String                     @unique
   /// Năm nhập học (khớp phần YY trong studentCode)
-  intakeYear   Int
+  intakeYear         Int
   /// Mã ngành 4 ký tự (khớp phần MAJOR trong studentCode)
-  majorCode    String   @db.VarChar(4)
-  userId       Int      @unique
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name         String
-  dob          DateTime @db.Date
-  gender       Gender
-  address      String?
-  phone        String?
-  parentName   String?
-  parentPhone  String?
-  studyStatus  StudyStatus @default(STUDYING)
+  majorCode          String                     @db.VarChar(4)
+  userId             Int                        @unique
+  user               User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name               String
+  dob                DateTime                   @db.Date
+  gender             Gender
+  address            String?
+  phone              String?
+  parentName         String?
+  parentPhone        String?
+  studyStatus        StudyStatus                @default(STUDYING)
   /// Số CCCD/CMND (9 hoặc 12 số) — mật khẩu mặc định khi tạo hồ sơ đầy đủ
-  cccd         String?  @unique
+  cccd               String?                    @unique
   /// Đường dẫn tương đối trong thư mục uploads (vd. students/1/graduation.pdf)
   graduationCertPath String?
   birthCertPath      String?
   idCardFrontPath    String?
   idCardBackPath     String?
   avatarPath         String?
-  classId      Int?
-  class        Class?   @relation(fields: [classId], references: [id], onDelete: SetNull)
-  records      StudentRecord[]
-  semesterResults StudentSemesterResult[]
-  yearResults  StudentYearResult[]
-  achievements Achievement[]
-  scores       Score[]
-  scoreEntries ScoreEntry[]
-  attendances  Attendance[]
-  parentLinks  ParentStudent[]
-  leaveRequests LeaveRequest[]
+  classId            Int?
+  class              Class?                     @relation(fields: [classId], references: [id], onDelete: SetNull)
+  records            StudentRecord[]
+  semesterResults    StudentSemesterResult[]
+  yearResults        StudentYearResult[]
+  achievements       Achievement[]
+  weeklyHighlights     StudentWeeklyHighlight[]
+  scores             Score[]
+  scoreEntries       ScoreEntry[]
+  semesterGradeLocks StudentSemesterGradeLock[]
+  attendances        Attendance[]
+  parentLinks        ParentStudent[]
+  leaveRequests      LeaveRequest[]
 
   @@index([classId])
   @@index([intakeYear, majorCode])
@@ -274,20 +264,20 @@ model Student {
 
 model Achievement {
   id           Int              @id @default(autoincrement())
-  studentId     Int
-  title         String
-  type          AchievementType
-  level         AchievementLevel
-  reward        String?
-  year          Int
-  description   String?
-  organization  String?
-  issuedDate    DateTime?       @db.Date
-  createdById   Int
-  createdAt     DateTime        @default(now())
-  updatedAt     DateTime        @updatedAt
-  deletedAt     DateTime?
-  deletedById   Int?
+  studentId    Int
+  title        String
+  type         AchievementType
+  level        AchievementLevel
+  reward       String?
+  year         Int
+  description  String?
+  organization String?
+  issuedDate   DateTime?        @db.Date
+  createdById  Int
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  deletedAt    DateTime?
+  deletedById  Int?
 
   student   Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
   createdBy User    @relation("AchievementCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
@@ -298,24 +288,43 @@ model Achievement {
   @@index([deletedAt])
 }
 
+/// Điểm & thành tích trong tuần (ISO) — GVCN cập nhật tại chi tiết lớp, hiển thị trên Tổng quan.
+model StudentWeeklyHighlight {
+  id                 Int      @id @default(autoincrement())
+  studentId          Int
+  /// Ví dụ 2026-W21 (tuần ISO)
+  yearWeek           String   @db.VarChar(12)
+  scoreSummary       String?
+  achievementSummary String?
+  updatedByUserId    Int
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  student   Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  updatedBy User    @relation("WeeklyHighlightUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([studentId, yearWeek])
+  @@index([yearWeek, updatedAt])
+}
+
 /// Hồ sơ học sinh theo năm học (bất biến theo năm)
 model StudentRecord {
-  id           Int      @id @default(autoincrement())
-  studentId    Int
-  academicYear String
-  classId      Int
-  conduct      String?
-  gpa          Float?
-  absenceCount Int      @default(0)
+  id                 Int      @id @default(autoincrement())
+  studentId          Int
+  academicYear       String
+  classId            Int
+  conduct            String?
+  gpa                Float?
+  absenceCount       Int      @default(0)
   /// Điểm từng môn theo năm học. Ví dụ: {"Toán":8.5,"Văn":7.8}
-  subjectScores Json?
+  subjectScores      Json?
   /// Thành tích giai đoạn 8 tuần đầu
-  achievement8Week String?
+  achievement8Week   String?
   /// Thành tích giữa kỳ
   achievementMidterm String?
   /// Thành tích cuối năm
-  achievementFinal String?
-  createdAt    DateTime @default(now())
+  achievementFinal   String?
+  createdAt          DateTime @default(now())
 
   student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
   class   Class   @relation(fields: [classId], references: [id], onDelete: Restrict)
@@ -326,40 +335,40 @@ model StudentRecord {
 
 /// Giáo viên — 1—1 User; 1—n Class (chủ nhiệm); 1—n Subject; tham gia Schedule
 model Teacher {
-  id               Int        @id @default(autoincrement())
+  id                 Int               @id @default(autoincrement())
   /// Mã giáo viên (duy nhất): GV + YY + MAJOR + 4 số
-  teacherCode      String     @unique
+  teacherCode        String            @unique
   /// Khớp phần YY + MAJOR trong teacherCode (tạo tài khoản)
-  intakeYear       Int?
-  majorCode        String?    @db.VarChar(4)
-  userId           Int        @unique
-  user             User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name             String
-  email            String
-  phone            String?
-  dateOfBirth      DateTime?  @db.Date
-  gender           Gender?
-  address          String?
-  qualifications   String?
+  intakeYear         Int?
+  majorCode          String?           @db.VarChar(4)
+  userId             Int               @unique
+  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name               String
+  email              String
+  phone              String?
+  dateOfBirth        DateTime?         @db.Date
+  gender             Gender?
+  address            String?
+  qualifications     String?
   /// CCCD/CMND — mật khẩu mặc định khi tạo tài khoản (hash trong User); duy nhất toàn hệ thống với học sinh
-  cccd             String?    @unique
-  workStatus       TeacherWorkStatus @default(TEACHING)
-  isDepartmentHead Boolean @default(false)
-  departmentSubject String?
-  bachelorCertPath String?
-  masterCertPath   String?
-  phdCertPath      String?
-  idCardFrontPath  String?
-  idCardBackPath   String?
-  avatarPath       String?
+  cccd               String?           @unique
+  workStatus         TeacherWorkStatus @default(TEACHING)
+  isDepartmentHead   Boolean           @default(false)
+  departmentSubject  String?
+  bachelorCertPath   String?
+  masterCertPath     String?
+  phdCertPath        String?
+  idCardFrontPath    String?
+  idCardBackPath     String?
+  avatarPath         String?
   /// QR thẻ nhận diện — mở URL trang /gv/:mã (không chứa mật khẩu đăng nhập)
-  qrCodePath       String?
-  homeroomClasses  Class[]    @relation("HomeroomTeacher")
-  subjects         Subject[]
-  scoreEntries     ScoreEntry[] @relation("ScoreEvaluatedByTeacher")
-  schedules        Schedule[]
-  timetables       Timetable[]
-  checkIns         TeacherCheckIn[]
+  qrCodePath         String?
+  homeroomClasses    Class[]           @relation("HomeroomTeacher")
+  subjects           Subject[]
+  scoreEntries       ScoreEntry[]      @relation("ScoreEvaluatedByTeacher")
+  schedules          Schedule[]
+  timetables         Timetable[]
+  checkIns           TeacherCheckIn[]
   createdAttendances Attendance[]
 
   @@index([email])
@@ -383,19 +392,19 @@ model TeacherCheckIn {
 
 /// Lớp học — n—1 Teacher (GVCN); 1—n Student; có TKB
 model Class {
-  id        Int        @id @default(autoincrement())
-  name      String
-  grade     Int
-  room      String?
-  capacity  Int        @default(40)
-  teacherId Int?
-  teacher   Teacher?   @relation("HomeroomTeacher", fields: [teacherId], references: [id], onDelete: Restrict)
-  students      Student[]
+  id             Int                 @id @default(autoincrement())
+  name           String
+  grade          Int
+  room           String?
+  capacity       Int                 @default(40)
+  teacherId      Int?
+  teacher        Teacher?            @relation("HomeroomTeacher", fields: [teacherId], references: [id], onDelete: Restrict)
+  students       Student[]
   studentRecords StudentRecord[]
-  attendances   Attendance[]
-  schedules     Schedule[]
-  timetables    Timetable[]
-  notifications ClassNotification[]
+  attendances    Attendance[]
+  schedules      Schedule[]
+  timetables     Timetable[]
+  notifications  ClassNotification[]
 
   @@index([teacherId])
   @@index([grade])
@@ -403,7 +412,7 @@ model Class {
 
 /// Thời khóa biểu theo năm học (slot cố định theo thứ + tiết)
 model Timetable {
-  id           Int    @id @default(autoincrement())
+  id           Int      @id @default(autoincrement())
   classId      Int
   teacherId    Int
   subjectCode  String
@@ -427,16 +436,16 @@ model Timetable {
 
 /// Phụ huynh — 1—1 User; n—n Student qua ParentStudent
 model Parent {
-  id        Int      @id @default(autoincrement())
-  userId    Int      @unique
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  fullName  String
-  phone     String
-  cccd      String?
-  job       String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  students  ParentStudent[]
+  id            Int             @id @default(autoincrement())
+  userId        Int             @unique
+  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName      String
+  phone         String
+  cccd          String?
+  job           String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  students      ParentStudent[]
   leaveRequests LeaveRequest[]
 
   @@index([userId])
@@ -457,22 +466,22 @@ model ParentStudent {
 }
 
 model LeaveRequest {
-  id                 Int         @id @default(autoincrement())
-  studentId          Int
-  parentId           Int
-  startDate           DateTime    @db.Date
-  endDate             DateTime?   @db.Date
-  session             String?
-  reason              String
-  status              LeaveStatus @default(PENDING)
-  reviewedByUserId    Int?
-  reviewedBy          User?       @relation("LeaveReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
-  reviewedAt          DateTime?
-  rejectNote          String?
-  createdAt           DateTime    @default(now())
-  updatedAt           DateTime    @updatedAt
-  student             Student     @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  parent              Parent      @relation(fields: [parentId], references: [id], onDelete: Cascade)
+  id               Int         @id @default(autoincrement())
+  studentId        Int
+  parentId         Int
+  startDate        DateTime    @db.Date
+  endDate          DateTime?   @db.Date
+  session          String?
+  reason           String
+  status           LeaveStatus @default(PENDING)
+  reviewedByUserId Int?
+  reviewedBy       User?       @relation("LeaveReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  reviewedAt       DateTime?
+  rejectNote       String?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+  student          Student     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  parent           Parent      @relation(fields: [parentId], references: [id], onDelete: Cascade)
 
   @@index([studentId, status])
   @@index([parentId, status])
@@ -481,19 +490,22 @@ model LeaveRequest {
 
 /// Môn học — n—1 Teacher; 1—n Score; xuất hiện trên TKB
 model Subject {
-  id          Int        @id @default(autoincrement())
-  name        String
-  code        String     @default("")
-  description String     @default("")
-  credits     Int        @default(2)
-  color       String     @default("blue")
-  teacherId   Int
-  teacher     Teacher    @relation(fields: [teacherId], references: [id], onDelete: Restrict)
-  scores      Score[]
+  id           Int          @id @default(autoincrement())
+  name         String
+  code         String       @default("")
+  description  String       @default("")
+  credits      Int          @default(2)
+  color        String       @default("blue")
+  /// Khối áp dụng: 10 | 11 | 12 (null = dùng chung mọi khối)
+  grade        Int?
+  teacherId    Int
+  teacher      Teacher      @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+  scores       Score[]
   scoreEntries ScoreEntry[]
-  schedules   Schedule[]
+  schedules    Schedule[]
 
   @@index([teacherId])
+  @@index([grade])
 }
 
 /// Thời khóa biểu: (Class + Subject + Teacher) tại một slot thời gian
@@ -509,22 +521,49 @@ model Schedule {
   /// Giờ bắt đầu / kết thúc (chỉ phần giờ, PostgreSQL TIME)
   startTime DateTime  @db.Time(6)
   endTime   DateTime  @db.Time(6)
+  /// Ngày bắt đầu áp dụng tiết này (cùng lớp có thể có nhiều bản TKB theo khoảng thời gian)
+  effectiveFrom DateTime @db.Date
+  /// Ngày kết thúc (null = không giới hạn đến khi đặt ngày hoặc thêm bản ghi mới)
+  effectiveTo   DateTime? @db.Date
 
   class   Class   @relation(fields: [classId], references: [id], onDelete: Cascade)
   subject Subject @relation(fields: [subjectId], references: [id], onDelete: Restrict)
   teacher Teacher @relation(fields: [teacherId], references: [id], onDelete: Restrict)
 
-  /// Tránh trùng tiết cùng lớp cùng thứ cùng giờ bắt đầu
-  @@unique([classId, dayOfWeek, startTime])
+  @@unique([classId, dayOfWeek, period, effectiveFrom])
+  @@unique([teacherId, dayOfWeek, period, effectiveFrom])
   @@index([teacherId, dayOfWeek])
   @@index([classId, dayOfWeek])
   @@index([classId, dayOfWeek, period])
+  @@index([effectiveFrom, effectiveTo])
+}
+
+/// Lịch sử thao tác trên TKB (thêm / sửa tiết) — toàn trường, lọc theo lớp hoặc GV ở API.
+model ScheduleHistory {
+  id          Int      @id @default(autoincrement())
+  createdAt   DateTime @default(now())
+  action      String   @db.VarChar(16)
+  scheduleId  Int
+  actorUserId Int?
+  actor       User?    @relation("ScheduleHistoryActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  actorEmail  String   @default("")
+  className   String
+  subjectName String
+  teacherName String
+  dayOfWeek   Int
+  period      Int
+  room        String   @default("")
+  detail      Json?
+
+  @@index([createdAt(sort: Desc)])
+  @@index([className])
+  @@index([teacherName])
 }
 
 /// Điểm số theo học sinh + môn (một bản ghi / cặp)
 /// average: cập nhật từ ứng dụng hoặc trigger DB (xem header file)
 model Score {
-  id         Int     @id @default(autoincrement())
+  id         Int    @id @default(autoincrement())
   studentId  Int
   subjectId  Int
   score15    Float?
@@ -542,50 +581,50 @@ model Score {
 
 /// Bản ghi điểm chi tiết (một bản ghi cho mỗi lần đánh giá)
 model ScoreEntry {
-  id               Int           @id @default(autoincrement())
-  studentId        Int
-  subjectId        Int?
-  semesterId       Int
-  academicYear     String
-  scoreType        ScoreType
-  category         ScoreCategory
-  scoreValue       Float
-  evaluatedAt      DateTime      @default(now()) @db.Date
+  id                 Int           @id @default(autoincrement())
+  studentId          Int
+  subjectId          Int?
+  semesterId         Int
+  academicYear       String
+  scoreType          ScoreType
+  category           ScoreCategory
+  scoreValue         Float
+  evaluatedAt        DateTime      @default(now()) @db.Date
   evaluatorTeacherId Int?
-  note             String?
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
+  note               String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
 
-  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  subject   Subject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
-  evaluator Teacher? @relation("ScoreEvaluatedByTeacher", fields: [evaluatorTeacherId], references: [id], onDelete: SetNull)
-  semester  Semester @relation(fields: [semesterId], references: [id], onDelete: Restrict)
+  student   Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject   Subject?      @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  evaluator Teacher?      @relation("ScoreEvaluatedByTeacher", fields: [evaluatorTeacherId], references: [id], onDelete: SetNull)
+  semester  Semester      @relation(fields: [semesterId], references: [id], onDelete: Restrict)
+  appeals   GradeAppeal[]
 
   @@index([studentId, academicYear])
   @@index([semesterId, studentId])
   @@index([subjectId, academicYear])
   @@index([scoreType, academicYear])
   @@index([evaluatorTeacherId])
-  appeals             GradeAppeal[]
 }
 
 /// Phúc khảo điểm theo bản ghi ScoreEntry
 model GradeAppeal {
-  id                 Int          @id @default(autoincrement())
-  scoreEntryId       Int
-  scoreEntry         ScoreEntry   @relation(fields: [scoreEntryId], references: [id], onDelete: Cascade)
-  requesterUserId    Int
-  requester          User         @relation("GradeAppealRequester", fields: [requesterUserId], references: [id], onDelete: Cascade)
-  reason             String
-  status             AppealStatus @default(PENDING)
-  reviewedByUserId   Int?
-  reviewedBy         User?        @relation("GradeAppealReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
-  reviewedAt         DateTime?
-  reviewNote         String?
+  id               Int          @id @default(autoincrement())
+  scoreEntryId     Int
+  scoreEntry       ScoreEntry   @relation(fields: [scoreEntryId], references: [id], onDelete: Cascade)
+  requesterUserId  Int
+  requester        User         @relation("GradeAppealRequester", fields: [requesterUserId], references: [id], onDelete: Cascade)
+  reason           String
+  status           AppealStatus @default(PENDING)
+  reviewedByUserId Int?
+  reviewedBy       User?        @relation("GradeAppealReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  reviewedAt       DateTime?
+  reviewNote       String?
   /// Khi duyệt APPROVED — cập nhật điểm ScoreEntry (tuỳ chọn)
-  adjustedScore      Float?
-  createdAt          DateTime     @default(now())
-  updatedAt          DateTime     @updatedAt
+  adjustedScore    Float?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
 
   @@index([scoreEntryId, status])
   @@index([requesterUserId, status])
@@ -599,11 +638,33 @@ model Semester {
   createdAt DateTime       @default(now())
   updatedAt DateTime       @updatedAt
 
-  grades    ScoreEntry[]
+  grades          ScoreEntry[]
   semesterResults StudentSemesterResult[]
+  gradeLocks      StudentSemesterGradeLock[]
 
   @@unique([name, year])
   @@index([year, status])
+}
+
+/// Khóa nhập/sửa điểm chi tiết (ScoreEntry) cho một học sinh trong một học kỳ.
+/// Chỉ khóa được khi học kỳ đang ACTIVE. Sau 7 ngày kể từ `createdAt`, hệ thống
+/// đánh dấu `permanentAt` → không thể mở khóa nữa và snapshot vào `StudentSemesterResult`.
+model StudentSemesterGradeLock {
+  id              Int       @id @default(autoincrement())
+  studentId       Int
+  semesterId      Int
+  createdAt       DateTime  @default(now())
+  /// Đã chuyển sang trạng thái khóa vĩnh viễn (>= 7 ngày kể từ createdAt)
+  permanentAt     DateTime?
+  createdByUserId Int?
+
+  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  semester  Semester @relation(fields: [semesterId], references: [id], onDelete: Cascade)
+  createdBy User?    @relation("GradeLockCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([studentId, semesterId])
+  @@index([semesterId])
+  @@index([permanentAt, createdAt])
 }
 
 model StudentSemesterResult {
@@ -611,7 +672,8 @@ model StudentSemesterResult {
   studentId      Int
   semesterId     Int
   avgScore       Float
-  rankInClass    Int
+  /// null = snapshot tạm (ví dụ tự khóa vĩnh viễn cho 1 HS) — chưa xếp hạng cả lớp
+  rankInClass    Int?
   classification String
   conduct        String?
   createdAt      DateTime @default(now())
@@ -624,16 +686,16 @@ model StudentSemesterResult {
 }
 
 model StudentYearResult {
-  id             Int      @id @default(autoincrement())
-  studentId      Int
-  year           Int
-  avgYearScore   Float
-  classification String
-  conduct        String?
+  id                   Int      @id @default(autoincrement())
+  studentId            Int
+  year                 Int
+  avgYearScore         Float
+  classification       String
+  conduct              String?
   achievementsSnapshot Json?
-  rankInGrade    Int
-  rankInSchool   Int
-  createdAt      DateTime @default(now())
+  rankInGrade          Int
+  rankInSchool         Int
+  createdAt            DateTime @default(now())
 
   student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
@@ -643,17 +705,17 @@ model StudentYearResult {
 
 /// Điểm danh: một bản ghi / (học sinh, ngày)
 model Attendance {
-  id             Int              @id @default(autoincrement())
-  studentId      Int
-  student        Student          @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  classId        Int
-  class          Class            @relation(fields: [classId], references: [id], onDelete: Restrict)
-  date           DateTime         @db.Date
-  status         AttendanceStatus
+  id                 Int              @id @default(autoincrement())
+  studentId          Int
+  student            Student          @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  classId            Int
+  class              Class            @relation(fields: [classId], references: [id], onDelete: Restrict)
+  date               DateTime         @db.Date
+  status             AttendanceStatus
   createdByTeacherId Int?
-  createdByTeacher   Teacher?     @relation(fields: [createdByTeacherId], references: [id], onDelete: SetNull)
-  reason         String?
-  createdAt      DateTime         @default(now())
+  createdByTeacher   Teacher?         @relation(fields: [createdByTeacherId], references: [id], onDelete: SetNull)
+  reason             String?
+  createdAt          DateTime         @default(now())
 
   @@unique([studentId, date])
   @@index([date])
@@ -664,34 +726,57 @@ model Attendance {
 
 /// Thông báo theo lớp — broadcast realtime tới room `class:{classId}`
 model ClassNotification {
-  id           Int      @id @default(autoincrement())
+  id           Int                @id @default(autoincrement())
   classId      Int
-  class        Class    @relation(fields: [classId], references: [id], onDelete: Cascade)
+  class        Class              @relation(fields: [classId], references: [id], onDelete: Cascade)
   title        String
   message      String
   senderUserId Int
-  sender       User     @relation("ClassNotificationSender", fields: [senderUserId], references: [id], onDelete: Restrict)
-  createdAt    DateTime @default(now())
+  sender       User               @relation("ClassNotificationSender", fields: [senderUserId], references: [id], onDelete: Restrict)
+  createdAt    DateTime           @default(now())
   reads        NotificationRead[]
 
   @@index([classId, createdAt])
 }
 
 model NotificationRead {
-  id             Int               @id @default(autoincrement())
+  id               Int               @id @default(autoincrement())
   notificationId Int
-  notification   ClassNotification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
-  userId         Int
-  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  readAt         DateTime          @default(now())
+  notification     ClassNotification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  userId           Int
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  readAt           DateTime          @default(now())
 
   @@unique([notificationId, userId])
   @@index([userId])
 }
 
-// -----------------------------------------------------------------------------
-// Restaurant menu (Farm-to-Table / menu UI)
-// -----------------------------------------------------------------------------
+/// Thông báo toàn trường — broadcast tới room `school` (Socket.IO)
+model SchoolWideNotification {
+  id           Int                          @id @default(autoincrement())
+  title        String
+  message      String
+  senderUserId Int
+  sender       User                         @relation("SchoolWideNotificationSender", fields: [senderUserId], references: [id], onDelete: Restrict)
+  createdAt    DateTime                     @default(now())
+  reads        SchoolWideNotificationRead[]
+
+  @@index([createdAt])
+}
+
+model SchoolWideNotificationRead {
+  id               Int                    @id @default(autoincrement())
+  notificationId Int
+  notification     SchoolWideNotification   @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  userId           Int
+  user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  readAt           DateTime               @default(now())
+
+  @@unique([notificationId, userId])
+  @@index([userId])
+}
+
+// Menu module
 
 /// Danh mục món: Starter, Main, Dessert, …
 model Category {

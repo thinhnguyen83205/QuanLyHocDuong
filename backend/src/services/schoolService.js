@@ -1,6 +1,6 @@
 const prisma = require('../lib/prisma');
 const { hashPassword } = require('../utils/password');
-const { generateUniqueTeacherCode, parseIntakeYear, parseMajorCode } = require('../utils/codes');
+const { generateUniqueTeacherCode, resolveIntakeYearMajor, parseIntakeYear, parseMajorCode } = require('../utils/codes');
 const { parseAndValidateCccd } = require('../utils/cccd');
 const { assertCccdGloballyAvailable } = require('../utils/cccdAvailability');
 const { allocateUniqueTeacherSchoolEmail } = require('../utils/teacherEmail');
@@ -20,6 +20,141 @@ const {
   getTeacherQrPngBuffer: buildTeacherQrPngBuffer,
 } = require('../utils/teacherFiles');
 const { getPublicTeacherCardUrl } = require('../utils/teacherQr');
+const { logger } = require('../lib/logger');
+
+const MAX_SCHEDULE_END = new Date(Date.UTC(2099, 11, 31));
+
+function parseDateOnlyString(raw) {
+  const s = String(raw ?? '').trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const u = new Date(Date.UTC(y, mo - 1, d));
+  if (u.getUTCFullYear() !== y || u.getUTCMonth() !== mo - 1 || u.getUTCDate() !== d) return null;
+  return u;
+}
+
+function scheduleDateOnlyFromAny(d) {
+  if (d == null) return null;
+  const x = d instanceof Date ? d : new Date(d);
+  if (Number.isNaN(x.getTime())) return null;
+  return new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate()));
+}
+
+function formatScheduleDateYmd(d) {
+  const x = scheduleDateOnlyFromAny(d);
+  if (!x) return null;
+  const y = x.getUTCFullYear();
+  const m = String(x.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(x.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function resolveScheduleAsOfDate(filters) {
+  const p = parseDateOnlyString(filters?.asOf);
+  if (p) return p;
+  const t = new Date();
+  return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()));
+}
+
+function normalizeScheduleEffectiveRange(body, existingFrom, existingTo) {
+  let from = null;
+  if (body.effectiveFrom != null && String(body.effectiveFrom).trim() !== '') {
+    from = parseDateOnlyString(body.effectiveFrom);
+    if (!from) {
+      throw Object.assign(new Error('effectiveFrom: YYYY-MM-DD'), { status: 400 });
+    }
+  } else if (existingFrom) {
+    from = scheduleDateOnlyFromAny(existingFrom);
+  } else {
+    from = resolveScheduleAsOfDate({});
+  }
+
+  let to = undefined;
+  if (Object.prototype.hasOwnProperty.call(body, 'effectiveTo')) {
+    const raw = body.effectiveTo;
+    if (raw == null || String(raw).trim() === '') {
+      to = null;
+    } else {
+      to = parseDateOnlyString(raw);
+      if (!to) {
+        throw Object.assign(new Error('effectiveTo: YYYY-MM-DD hoặc để trống'), { status: 400 });
+      }
+    }
+  } else if (existingTo != null) {
+    to = scheduleDateOnlyFromAny(existingTo);
+  } else {
+    to = null;
+  }
+
+  if (to && from && to.getTime() < from.getTime()) {
+    throw Object.assign(new Error('effectiveTo phải >= effectiveFrom'), { status: 400 });
+  }
+  return { from, to };
+}
+
+function scheduleRangesOverlap(aFrom, aToOptional, bFrom, bToOptional) {
+  const aEnd = aToOptional || MAX_SCHEDULE_END;
+  const bEnd = bToOptional || MAX_SCHEDULE_END;
+  return aFrom.getTime() <= bEnd.getTime() && bFrom.getTime() <= aEnd.getTime();
+}
+
+async function assertScheduleSlotNoDateOverlap(tx, { classId, teacherId, dayEnum, period, from, to, excludeId }) {
+  const [classRows, teacherRows] = await Promise.all([
+    tx.schedule.findMany({
+      where: { classId, dayOfWeek: dayEnum, period, ...(excludeId ? { id: { not: excludeId } } : {}) },
+      select: { id: true, effectiveFrom: true, effectiveTo: true },
+    }),
+    tx.schedule.findMany({
+      where: { teacherId, dayOfWeek: dayEnum, period, ...(excludeId ? { id: { not: excludeId } } : {}) },
+      select: { id: true, effectiveFrom: true, effectiveTo: true },
+    }),
+  ]);
+  for (const r of classRows) {
+    const rf = scheduleDateOnlyFromAny(r.effectiveFrom);
+    const rt = r.effectiveTo ? scheduleDateOnlyFromAny(r.effectiveTo) : null;
+    if (rf && scheduleRangesOverlap(from, to, rf, rt)) {
+      throw Object.assign(new Error('Lớp đã có tiết trùng thứ/tiết trong khoảng ngày này.'), { status: 409 });
+    }
+  }
+  for (const r of teacherRows) {
+    const rf = scheduleDateOnlyFromAny(r.effectiveFrom);
+    const rt = r.effectiveTo ? scheduleDateOnlyFromAny(r.effectiveTo) : null;
+    if (rf && scheduleRangesOverlap(from, to, rf, rt)) {
+      throw Object.assign(new Error('GV đã có tiết trùng thứ/tiết trong khoảng ngày này.'), { status: 409 });
+    }
+  }
+}
+
+async function assertGradeNotLocked(studentId, semesterId) {
+  const sid = Number(studentId);
+  const semId = Number(semesterId);
+  if (!Number.isInteger(sid) || sid < 1 || !Number.isInteger(semId) || semId < 1) return;
+  const row = await prisma.studentSemesterGradeLock.findUnique({
+    where: {
+      studentId_semesterId: { studentId: sid, semesterId: semId },
+    },
+    select: { id: true, permanentAt: true, createdAt: true },
+  });
+  if (!row) return;
+  const permanent =
+    row.permanentAt != null ||
+    Date.now() - new Date(row.createdAt).getTime() >= 7 * 24 * 60 * 60 * 1000;
+  if (permanent) {
+    throw Object.assign(
+      new Error(
+        'Điểm của học sinh đã được khóa vĩnh viễn (>= 7 ngày) — không thể nhập/sửa nữa.',
+      ),
+      { status: 409 },
+    );
+  }
+  throw Object.assign(
+    new Error('Điểm của học sinh đang bị khóa cho học kỳ này (không nhập/sửa được).'),
+    { status: 409 },
+  );
+}
 
 function normalizeAssignedClasses(raw) {
   if (Array.isArray(raw)) {
@@ -94,6 +229,7 @@ function formatSubject(s) {
     credits: s.credits ?? 2,
     teacherCount: 1,
     color: s.color || 'blue',
+    grade: s.grade ?? null,
     teacherId: s.teacherId,
     teacherName: s.teacher?.name || '',
   };
@@ -118,7 +254,7 @@ async function listTeachers() {
         }
         return t;
       } catch (e) {
-        console.error('ensureTeacherQr', e);
+        logger.error('ensureTeacherQr', e);
         return t;
       }
     }),
@@ -145,7 +281,7 @@ async function getTeacherById(rawId) {
         });
       }
     } catch (e) {
-      console.error('ensureTeacherQr getTeacherById', e);
+      logger.error('ensureTeacherQr getTeacherById', e);
     }
   }
   return formatTeacher(t);
@@ -280,15 +416,7 @@ async function createTeacher(body, files = {}) {
     throw Object.assign(new Error(msg), { status: 400 });
   }
 
-  let intakeYear;
-  let majorCode;
-  try {
-    intakeYear = parseIntakeYear(body.intakeYear);
-    majorCode = parseMajorCode(body.majorCode);
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : 'Năm tuyển dụng / mã ngành không hợp lệ';
-    throw Object.assign(new Error(msg), { status: 400 });
-  }
+  const { intakeYear, majorCode } = resolveIntakeYearMajor(body);
 
   const name = String(body.name || '').trim();
   if (!name) {
@@ -365,7 +493,7 @@ async function createTeacher(body, files = {}) {
   try {
     updateData.qrCodePath = await writeTeacherQrPng(teacherId, teacherCode);
   } catch (e) {
-    console.error('writeTeacherQrPng', e);
+    logger.error('writeTeacherQrPng', e);
   }
 
   if (Object.keys(updateData).length > 0) {
@@ -497,7 +625,7 @@ async function updateTeacher(id, body, files = {}) {
       const rel = await writeTeacherQrPng(tid, qrRow.teacherCode);
       await prisma.teacher.update({ where: { id: tid }, data: { qrCodePath: rel } });
     } catch (e) {
-      console.error('writeTeacherQr on update', e);
+      logger.error('writeTeacherQr on update', e);
     }
   }
 
@@ -514,7 +642,7 @@ async function deleteTeacher(id) {
   try {
     await removeTeacherUploadDir(t.id);
   } catch (e) {
-    console.error('removeTeacherUploadDir', e);
+    logger.error('removeTeacherUploadDir', e);
   }
   await prisma.user.delete({ where: { id: t.userId } });
   return true;
@@ -523,7 +651,7 @@ async function deleteTeacher(id) {
 async function listSubjects() {
   const rows = await prisma.subject.findMany({
     include: { teacher: true },
-    orderBy: { id: 'asc' },
+    orderBy: [{ grade: 'asc' }, { name: 'asc' }, { id: 'asc' }],
   });
   return rows.map(formatSubject);
 }
@@ -536,6 +664,17 @@ async function createSubject(body) {
     ? Number(body.teacherId)
     : (await prisma.teacher.findFirst({ where: { name: body.teacherName } }))?.id || teacher.id;
 
+  const gradeRaw = body?.grade;
+  const grade =
+    gradeRaw == null || gradeRaw === ''
+      ? null
+      : Number.isInteger(Number(gradeRaw)) && Number(gradeRaw) >= 10 && Number(gradeRaw) <= 12
+        ? Number(gradeRaw)
+        : null;
+  if (gradeRaw != null && gradeRaw !== '' && grade == null) {
+    throw Object.assign(new Error('Khối môn học không hợp lệ (chỉ nhận 10, 11 hoặc 12)'), { status: 400 });
+  }
+
   const s = await prisma.subject.create({
     data: {
       name: String(body.name || '').trim(),
@@ -543,6 +682,7 @@ async function createSubject(body) {
       description: body.description || '',
       credits: body.credits != null ? Number(body.credits) : 2,
       color: body.color || 'blue',
+      grade,
       teacherId: tId,
     },
     include: { teacher: true },
@@ -555,6 +695,19 @@ async function updateSubject(id, body) {
   const existing = await prisma.subject.findUnique({ where: { id: sid } });
   if (!existing) return null;
 
+  const gradePatch = {};
+  if (body.grade !== undefined) {
+    if (body.grade === null || body.grade === '') {
+      gradePatch.grade = null;
+    } else {
+      const g = Number(body.grade);
+      if (!Number.isInteger(g) || g < 10 || g > 12) {
+        throw Object.assign(new Error('Khối môn học không hợp lệ (chỉ nhận 10, 11 hoặc 12)'), { status: 400 });
+      }
+      gradePatch.grade = g;
+    }
+  }
+
   const s = await prisma.subject.update({
     where: { id: sid },
     data: {
@@ -563,6 +716,7 @@ async function updateSubject(id, body) {
       ...(body.description !== undefined && { description: body.description || '' }),
       ...(body.credits != null && { credits: Number(body.credits) }),
       ...(body.color !== undefined && { color: body.color || 'blue' }),
+      ...gradePatch,
       ...(body.teacherId != null && { teacherId: Number(body.teacherId) }),
     },
     include: { teacher: true },
@@ -582,7 +736,11 @@ async function deleteSubject(id) {
 async function listSchedule(filters = {}) {
   const cn = filters.className != null && String(filters.className).trim() !== '' ? String(filters.className) : null;
   const tn = filters.teacherName != null && String(filters.teacherName).trim() !== '' ? String(filters.teacherName) : null;
-  const where = {};
+  const asOf = resolveScheduleAsOfDate(filters);
+  const where = {
+    effectiveFrom: { lte: asOf },
+    OR: [{ effectiveTo: null }, { effectiveTo: { gte: asOf } }],
+  };
   if (cn) where.class = { name: cn };
   if (tn) where.teacher = { name: tn };
   const rows = await prisma.schedule.findMany({
@@ -598,6 +756,8 @@ async function listSchedule(filters = {}) {
     dayOfWeek: DAY_ENUM_TO_NUM[r.dayOfWeek],
     period: r.period,
     room: r.room || r.class.room || '',
+    effectiveFrom: formatScheduleDateYmd(r.effectiveFrom),
+    effectiveTo: r.effectiveTo ? formatScheduleDateYmd(r.effectiveTo) : null,
   }));
 }
 
@@ -696,7 +856,7 @@ function computeWeightedAverage(entries) {
   return to1Decimal(num / den);
 }
 
-async function listStudentTimetable(userId) {
+async function listStudentTimetable(userId, filters = {}) {
   const student = await prisma.student.findUnique({
     where: { userId: Number(userId) },
     select: { classId: true },
@@ -708,8 +868,14 @@ async function listStudentTimetable(userId) {
     return [];
   }
 
+  const asOf = resolveScheduleAsOfDate(filters);
+
   const rows = await prisma.schedule.findMany({
-    where: { classId: student.classId },
+    where: {
+      classId: student.classId,
+      effectiveFrom: { lte: asOf },
+      OR: [{ effectiveTo: null }, { effectiveTo: { gte: asOf } }],
+    },
     include: { subject: true, teacher: true, class: true },
     orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }],
   });
@@ -725,40 +891,247 @@ async function listStudentTimetable(userId) {
   }));
 }
 
-async function createSchedule(body) {
+function normalizeScheduleActorUserId(raw) {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+async function createSchedule(body, actor = {}) {
   const cls = await prisma.class.findFirst({ where: { name: body.className } });
-  const subject = await prisma.subject.findFirst({ where: { name: body.subjectName } });
   const teacher = await prisma.teacher.findFirst({ where: { name: body.teacherName } });
-  if (!cls || !subject || !teacher) {
-    throw Object.assign(new Error('className / subjectName / teacherName không hợp lệ'), { status: 400 });
+  if (!cls || !teacher) {
+    throw Object.assign(new Error('className / teacherName không hợp lệ'), { status: 400 });
+  }
+  const subjectName = String(body.subjectName || '').trim();
+  const subject = await prisma.subject.findFirst({
+    where: { name: subjectName, teacherId: teacher.id },
+  });
+  if (!subject) {
+    throw Object.assign(
+      new Error(
+        `Không có môn "${subjectName}" gán cho giáo viên "${teacher.name}". ` +
+          'Với môn nhiều GV: thêm bản ghi môn cùng tên cho từng GV trong Quản lý môn, rồi chọn đúng GV ở form TKB.',
+      ),
+      { status: 400 },
+    );
   }
   const dayEnum = NUM_TO_DAY_ENUM[Number(body.dayOfWeek)];
   if (!dayEnum) throw Object.assign(new Error('dayOfWeek 1–7'), { status: 400 });
   const period = Number(body.period) || 1;
   const { startTime, endTime } = timesForPeriod(period);
 
-  const row = await prisma.schedule.create({
-    data: {
+  const { from: effFrom, to: effTo } = normalizeScheduleEffectiveRange(body, null, null);
+
+  const actorUserId = normalizeScheduleActorUserId(actor.userId);
+  const actorEmail = String(actor.email || '').trim().slice(0, 320);
+
+  return prisma.$transaction(async (tx) => {
+    await assertScheduleSlotNoDateOverlap(tx, {
       classId: cls.id,
-      subjectId: subject.id,
       teacherId: teacher.id,
-      dayOfWeek: dayEnum,
+      dayEnum,
       period,
-      room: body.room || null,
-      startTime,
-      endTime,
-    },
+      from: effFrom,
+      to: effTo,
+      excludeId: null,
+    });
+    const row = await tx.schedule.create({
+      data: {
+        classId: cls.id,
+        subjectId: subject.id,
+        teacherId: teacher.id,
+        dayOfWeek: dayEnum,
+        period,
+        room: body.room || null,
+        startTime,
+        endTime,
+        effectiveFrom: effFrom,
+        effectiveTo: effTo,
+      },
+      include: { class: true, subject: true, teacher: true },
+    });
+    await tx.scheduleHistory.create({
+      data: {
+        action: 'CREATE',
+        scheduleId: row.id,
+        actorUserId,
+        actorEmail,
+        className: row.class.name,
+        subjectName: row.subject.name,
+        teacherName: row.teacher.name,
+        dayOfWeek: DAY_ENUM_TO_NUM[row.dayOfWeek],
+        period: row.period,
+        room: row.room || row.class.room || '',
+        detail: {
+          effectiveFrom: formatScheduleDateYmd(row.effectiveFrom),
+          effectiveTo: row.effectiveTo ? formatScheduleDateYmd(row.effectiveTo) : null,
+        },
+      },
+    });
+    return {
+      id: row.id,
+      class: row.class.name,
+      subject: row.subject.name,
+      teacher: row.teacher.name,
+      dayOfWeek: DAY_ENUM_TO_NUM[row.dayOfWeek],
+      period: row.period,
+      room: row.room || row.class.room || '',
+      effectiveFrom: formatScheduleDateYmd(row.effectiveFrom),
+      effectiveTo: row.effectiveTo ? formatScheduleDateYmd(row.effectiveTo) : null,
+    };
+  });
+}
+
+async function updateSchedule(id, body, actor = {}) {
+  const sid = Number(id);
+  if (!Number.isInteger(sid) || sid < 1) {
+    throw Object.assign(new Error('id tiết học không hợp lệ'), { status: 400 });
+  }
+  const existing = await prisma.schedule.findUnique({
+    where: { id: sid },
     include: { class: true, subject: true, teacher: true },
   });
-  return {
-    id: row.id,
-    class: row.class.name,
-    subject: row.subject.name,
-    teacher: row.teacher.name,
-    dayOfWeek: DAY_ENUM_TO_NUM[row.dayOfWeek],
-    period: row.period,
-    room: row.room || row.class.room || '',
+  if (!existing) {
+    throw Object.assign(new Error('Không tìm thấy tiết học'), { status: 404 });
+  }
+
+  const className = body.className != null ? String(body.className).trim() : existing.class.name;
+  const subjectName = body.subjectName != null ? String(body.subjectName).trim() : existing.subject.name;
+  const teacherName = body.teacherName != null ? String(body.teacherName).trim() : existing.teacher.name;
+
+  const cls = await prisma.class.findFirst({ where: { name: className } });
+  const teacher = await prisma.teacher.findFirst({ where: { name: teacherName } });
+  if (!cls || !teacher) {
+    throw Object.assign(new Error('className / teacherName không hợp lệ'), { status: 400 });
+  }
+  const subject = await prisma.subject.findFirst({
+    where: { name: subjectName, teacherId: teacher.id },
+  });
+  if (!subject) {
+    throw Object.assign(
+      new Error(
+        `Không có môn "${subjectName}" gán cho giáo viên "${teacherName}". ` +
+          'Chọn GV trùng với phân công môn trong Quản lý môn học.',
+      ),
+      { status: 400 },
+    );
+  }
+
+  const dayOfWeek = Number(body.dayOfWeek ?? DAY_ENUM_TO_NUM[existing.dayOfWeek]);
+  const dayEnum = NUM_TO_DAY_ENUM[dayOfWeek];
+  if (!dayEnum) throw Object.assign(new Error('dayOfWeek 1–7'), { status: 400 });
+  const period = Number(body.period ?? existing.period) || 1;
+  const { startTime, endTime } = timesForPeriod(period);
+
+  const { from: effFrom, to: effTo } = normalizeScheduleEffectiveRange(
+    body,
+    existing.effectiveFrom,
+    existing.effectiveTo,
+  );
+
+  const before = {
+    className: existing.class.name,
+    subjectName: existing.subject.name,
+    teacherName: existing.teacher.name,
+    dayOfWeek: DAY_ENUM_TO_NUM[existing.dayOfWeek],
+    period: existing.period,
+    room: existing.room || existing.class.room || '',
+    effectiveFrom: formatScheduleDateYmd(existing.effectiveFrom),
+    effectiveTo: existing.effectiveTo ? formatScheduleDateYmd(existing.effectiveTo) : null,
   };
+
+  const actorUserId = normalizeScheduleActorUserId(actor.userId);
+  const actorEmail = String(actor.email || '').trim().slice(0, 320);
+
+  return prisma.$transaction(async (tx) => {
+    await assertScheduleSlotNoDateOverlap(tx, {
+      classId: cls.id,
+      teacherId: teacher.id,
+      dayEnum,
+      period,
+      from: effFrom,
+      to: effTo,
+      excludeId: sid,
+    });
+    const row = await tx.schedule.update({
+      where: { id: sid },
+      data: {
+        classId: cls.id,
+        subjectId: subject.id,
+        teacherId: teacher.id,
+        dayOfWeek: dayEnum,
+        period,
+        room: body.room !== undefined ? body.room || null : existing.room,
+        startTime,
+        endTime,
+        effectiveFrom: effFrom,
+        effectiveTo: effTo,
+      },
+      include: { class: true, subject: true, teacher: true },
+    });
+    await tx.scheduleHistory.create({
+      data: {
+        action: 'UPDATE',
+        scheduleId: row.id,
+        actorUserId,
+        actorEmail,
+        className: row.class.name,
+        subjectName: row.subject.name,
+        teacherName: row.teacher.name,
+        dayOfWeek: DAY_ENUM_TO_NUM[row.dayOfWeek],
+        period: row.period,
+        room: row.room || row.class.room || '',
+        detail: { before },
+      },
+    });
+    return {
+      id: row.id,
+      class: row.class.name,
+      subject: row.subject.name,
+      teacher: row.teacher.name,
+      dayOfWeek: DAY_ENUM_TO_NUM[row.dayOfWeek],
+      period: row.period,
+      room: row.room || row.class.room || '',
+      effectiveFrom: formatScheduleDateYmd(row.effectiveFrom),
+      effectiveTo: row.effectiveTo ? formatScheduleDateYmd(row.effectiveTo) : null,
+    };
+  });
+}
+
+async function listScheduleHistory(filters = {}) {
+  const limit = Math.min(500, Math.max(1, Number(filters.limit) || 120));
+  const cn =
+    filters.className != null && String(filters.className).trim() !== ''
+      ? String(filters.className).trim()
+      : null;
+  const tn =
+    filters.teacherName != null && String(filters.teacherName).trim() !== ''
+      ? String(filters.teacherName).trim()
+      : null;
+  const where = {};
+  if (cn) where.className = cn;
+  if (tn) where.teacherName = tn;
+
+  const rows = await prisma.scheduleHistory.findMany({
+    where,
+    orderBy: { createdAt: 'desc' },
+    take: limit,
+  });
+  return rows.map((r) => ({
+    id: r.id,
+    createdAt: r.createdAt.toISOString(),
+    action: r.action,
+    scheduleId: r.scheduleId,
+    actorEmail: r.actorEmail,
+    actorUserId: r.actorUserId,
+    className: r.className,
+    subjectName: r.subjectName,
+    teacherName: r.teacherName,
+    dayOfWeek: r.dayOfWeek,
+    period: r.period,
+    room: r.room,
+    detail: r.detail,
+  }));
 }
 
 async function createTimetable(body) {
@@ -927,12 +1300,22 @@ async function createScoreEntry(body, actorUserId) {
     throw Object.assign(new Error('subjectId là bắt buộc với điểm học thuật'), { status: 400 });
   }
 
-  const student = await prisma.student.findUnique({ where: { id: studentId }, select: { id: true } });
+  const student = await prisma.student.findUnique({
+    where: { id: studentId },
+    select: { id: true, class: { select: { grade: true } } },
+  });
   if (!student) throw Object.assign(new Error('Không tìm thấy học sinh'), { status: 404 });
 
   if (subjectId != null) {
-    const subject = await prisma.subject.findUnique({ where: { id: subjectId }, select: { id: true } });
+    const subject = await prisma.subject.findUnique({ where: { id: subjectId }, select: { id: true, grade: true } });
     if (!subject) throw Object.assign(new Error('Không tìm thấy môn học'), { status: 404 });
+    const classGrade = student.class?.grade;
+    if (subject.grade != null && classGrade != null && subject.grade !== classGrade) {
+      throw Object.assign(
+        new Error('Môn học không thuộc khối của lớp học sinh (chỉ nhập điểm môn khối tương ứng hoặc môn chung).'),
+        { status: 400 },
+      );
+    }
   }
 
   let semester;
@@ -966,6 +1349,8 @@ async function createScoreEntry(body, actorUserId) {
     );
   }
 
+  await assertGradeNotLocked(studentId, semester.id);
+
   let evaluatorTeacherId = null;
   if (Number.isInteger(Number(actorUserId))) {
     const actorTeacher = await prisma.teacher.findUnique({
@@ -973,6 +1358,32 @@ async function createScoreEntry(body, actorUserId) {
       select: { id: true },
     });
     evaluatorTeacherId = actorTeacher?.id || null;
+  }
+
+  // Upsert theo khóa nghiệp vụ (student + subject + semester + scoreType):
+  // nếu đã có thì cập nhật để tránh tạo bản ghi trùng khi người dùng sửa điểm cũ.
+  const existing = await prisma.scoreEntry.findFirst({
+    where: {
+      studentId,
+      subjectId,
+      semesterId: semester.id,
+      scoreType,
+    },
+    select: { id: true },
+    orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+  });
+  if (existing) {
+    return prisma.scoreEntry.update({
+      where: { id: existing.id },
+      data: {
+        academicYear,
+        category: SCORE_META[scoreType].category,
+        scoreValue,
+        evaluatedAt,
+        evaluatorTeacherId,
+        note,
+      },
+    });
   }
 
   return prisma.scoreEntry.create({
@@ -1003,6 +1414,9 @@ async function updateScoreEntry(id, body, actorUserId, actorRole) {
   if (!existing) {
     throw Object.assign(new Error('Không tìm thấy bản ghi điểm'), { status: 404 });
   }
+
+  await assertGradeNotLocked(existing.studentId, existing.semesterId);
+
   const st = existing.semester?.status;
   if (!existing.semester) {
     throw Object.assign(new Error('Không tìm thấy học kỳ của bản ghi điểm'), { status: 409 });
@@ -1049,20 +1463,33 @@ async function updateScoreEntry(id, body, actorUserId, actorRole) {
   });
 }
 
-async function bulkCreateScoreEntries(body, actorUserId) {
+async function bulkCreateScoreEntries(body, actorUserId, actorRole) {
   const items = Array.isArray(body?.entries) ? body.entries : [];
   if (!items.length) {
     throw Object.assign(new Error('entries phải là mảng không rỗng'), { status: 400 });
   }
 
   const created = [];
+  const updated = [];
   const errors = [];
 
   for (let i = 0; i < items.length; i += 1) {
+    const item = items[i] || {};
+    const idRaw = item.id ?? item.entryId;
+    const hasId = idRaw != null && String(idRaw).trim() !== '' && Number.isInteger(Number(idRaw)) && Number(idRaw) > 0;
     try {
-      // eslint-disable-next-line no-await-in-loop
-      const row = await createScoreEntry(items[i], actorUserId);
-      created.push(row);
+      if (hasId) {
+        const row = await updateScoreEntry(
+          Number(idRaw),
+          { scoreValue: item.scoreValue, note: item.note },
+          actorUserId,
+          actorRole,
+        );
+        updated.push(row);
+      } else {
+        const row = await createScoreEntry(item, actorUserId);
+        created.push(row);
+      }
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Dữ liệu không hợp lệ';
       errors.push({ index: i, error: message });
@@ -1071,9 +1498,12 @@ async function bulkCreateScoreEntries(body, actorUserId) {
 
   return {
     total: items.length,
-    successCount: created.length,
+    successCount: created.length + updated.length,
+    createdCount: created.length,
+    updatedCount: updated.length,
     failedCount: errors.length,
     created,
+    updated,
     errors,
   };
 }
@@ -1232,9 +1662,13 @@ async function upsertScore(body, actorUserId) {
 
     const existing = await prisma.scoreEntry.findFirst({
       where,
-      select: { id: true },
+      select: { id: true, studentId: true, semesterId: true },
       orderBy: { id: 'asc' },
     });
+
+    if (existing) {
+      await assertGradeNotLocked(existing.studentId, existing.semesterId);
+    }
 
     if (raw == null || raw === '') {
       if (existing) {
@@ -1430,9 +1864,257 @@ async function dashboardStats() {
   return { students, teachers, classes, subjects };
 }
 
+/**
+ * Học sinh mới thêm gần đây (theo id giảm dần — khớp thứ tự tạo trong hệ thống).
+ * @param {unknown} rawLimit
+ */
+async function dashboardRecentStudents(rawLimit) {
+  let limit = Number(rawLimit);
+  if (!Number.isInteger(limit) || limit < 1) limit = 8;
+  if (limit > 50) limit = 50;
+  const rows = await prisma.student.findMany({
+    orderBy: { id: 'desc' },
+    take: limit,
+    select: {
+      id: true,
+      name: true,
+      studentCode: true,
+      class: { select: { name: true } },
+    },
+  });
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    studentCode: r.studentCode,
+    className: r.class?.name?.trim() ? r.class.name : '—',
+  }));
+}
+
 async function metaClassNames() {
   const rows = await prisma.class.findMany({ select: { name: true }, orderBy: { name: 'asc' } });
   return rows.map((r) => r.name);
+}
+
+/** Cửa sổ chuyển từ "khóa thường" → "khóa vĩnh viễn". */
+const GRADE_LOCK_FINALIZE_DAYS = 7;
+const GRADE_LOCK_FINALIZE_MS = GRADE_LOCK_FINALIZE_DAYS * 24 * 60 * 60 * 1000;
+
+function isLockMatured(createdAt) {
+  if (!createdAt) return false;
+  return Date.now() - new Date(createdAt).getTime() >= GRADE_LOCK_FINALIZE_MS;
+}
+
+/**
+ * Tính snapshot HK cho duy nhất 1 học sinh (avg/conduct/classification) để lưu
+ * vào StudentSemesterResult khi khóa chuyển sang trạng thái vĩnh viễn.
+ */
+async function computeStudentSemesterSnapshot(tx, studentId, semesterId) {
+  const semsvc = require('./semesterService');
+  const entries = await tx.scoreEntry.findMany({
+    where: { studentId, semesterId },
+    include: { student: { include: { class: { select: { id: true, name: true, grade: true } } } } },
+  });
+  if (!entries.length) return null;
+  const all = semsvc.buildSemesterSnapshotsFromEntries(entries, semesterId);
+  const mine = all.find((s) => s.studentId === studentId);
+  if (!mine) return null;
+  // Khi chỉ có 1 HS, không xếp hạng được — để rankInClass=null.
+  return {
+    avgScore: mine.avgScore,
+    classification: mine.classification,
+    conduct: mine.conduct,
+  };
+}
+
+/**
+ * Quét các bản ghi khóa đã quá 7 ngày kể từ `createdAt` mà chưa có `permanentAt`,
+ * đánh dấu vĩnh viễn và snapshot sang `StudentSemesterResult` (idempotent).
+ */
+async function finalizeMaturedGradeLocks(filters = {}) {
+  const cutoff = new Date(Date.now() - GRADE_LOCK_FINALIZE_MS);
+  const where = { permanentAt: null, createdAt: { lte: cutoff } };
+  if (filters.semesterId != null && String(filters.semesterId).trim() !== '') {
+    const sid = Number(filters.semesterId);
+    if (Number.isInteger(sid) && sid >= 1) where.semesterId = sid;
+  }
+  const due = await prisma.studentSemesterGradeLock.findMany({
+    where,
+    select: { id: true, studentId: true, semesterId: true, createdAt: true },
+  });
+  if (!due.length) return { count: 0 };
+
+  const now = new Date();
+  let count = 0;
+  for (const row of due) {
+    try {
+      await prisma.$transaction(async (tx) => {
+        const snap = await computeStudentSemesterSnapshot(tx, row.studentId, row.semesterId);
+        if (snap) {
+          await tx.studentSemesterResult.create({
+            data: {
+              studentId: row.studentId,
+              semesterId: row.semesterId,
+              avgScore: snap.avgScore == null ? 0 : snap.avgScore,
+              rankInClass: null,
+              classification: snap.classification,
+              conduct: snap.conduct,
+            },
+          });
+        }
+        await tx.studentSemesterGradeLock.update({
+          where: { id: row.id },
+          data: { permanentAt: now },
+        });
+      });
+      count += 1;
+    } catch (err) {
+      logger.error({ err, lockId: row.id }, 'finalizeMaturedGradeLocks: lỗi khi xử lý lock');
+    }
+  }
+  return { count };
+}
+
+/**
+ * @returns {Promise<{
+ *   semesterId: number,
+ *   semesterStatus: string,
+ *   finalizeWindowDays: number,
+ *   locks: Array<{ studentId: number, lockedAt: string, permanentAt: string|null,
+ *                  isPermanent: boolean, autoFinalAt: string }>,
+ * }>}
+ */
+async function listGradeLocks(filters = {}) {
+  const semesterId = Number(filters.semesterId);
+  if (!Number.isInteger(semesterId) || semesterId < 1) {
+    throw Object.assign(new Error('semesterId không hợp lệ'), { status: 400 });
+  }
+  const sem = await prisma.semester.findUnique({
+    where: { id: semesterId },
+    select: { id: true, status: true },
+  });
+  if (!sem) throw Object.assign(new Error('Không tìm thấy học kỳ'), { status: 404 });
+
+  // Chốt sổ các lock đã quá hạn 7 ngày trước khi trả về.
+  await finalizeMaturedGradeLocks({ semesterId });
+
+  const rows = await prisma.studentSemesterGradeLock.findMany({
+    where: { semesterId },
+    select: { studentId: true, createdAt: true, permanentAt: true },
+    orderBy: { studentId: 'asc' },
+  });
+  return {
+    semesterId,
+    semesterStatus: sem.status,
+    finalizeWindowDays: GRADE_LOCK_FINALIZE_DAYS,
+    locks: rows.map((r) => ({
+      studentId: r.studentId,
+      lockedAt: r.createdAt,
+      permanentAt: r.permanentAt,
+      isPermanent: !!r.permanentAt || isLockMatured(r.createdAt),
+      autoFinalAt: new Date(new Date(r.createdAt).getTime() + GRADE_LOCK_FINALIZE_MS),
+    })),
+  };
+}
+
+async function addGradeLocks(body, createdByUserId) {
+  const semesterId = Number(body?.semesterId);
+  if (!Number.isInteger(semesterId) || semesterId < 1) {
+    throw Object.assign(new Error('semesterId không hợp lệ'), { status: 400 });
+  }
+  const sem = await prisma.semester.findUnique({
+    where: { id: semesterId },
+    select: { id: true, status: true, name: true, year: true },
+  });
+  if (!sem) throw Object.assign(new Error('Không tìm thấy học kỳ'), { status: 404 });
+  if (sem.status !== 'ACTIVE') {
+    throw Object.assign(
+      new Error(
+        `Chỉ khóa được điểm trong học kỳ ACTIVE. Học kỳ ${sem.name} ${sem.year}-${sem.year + 1} đang ở trạng thái ${sem.status}.`,
+      ),
+      { status: 409 },
+    );
+  }
+
+  const raw = Array.isArray(body?.studentIds) ? body.studentIds : [];
+  const studentIds = [...new Set(raw.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))];
+  if (!studentIds.length) {
+    throw Object.assign(new Error('studentIds phải là mảng không rỗng'), { status: 400 });
+  }
+
+  const uid = Number.isInteger(Number(createdByUserId)) ? Number(createdByUserId) : null;
+
+  await prisma.studentSemesterGradeLock.createMany({
+    data: studentIds.map((studentId) => ({
+      studentId,
+      semesterId,
+      createdByUserId: uid,
+    })),
+    skipDuplicates: true,
+  });
+
+  return { semesterId, affectedStudentIds: studentIds };
+}
+
+async function removeGradeLocks(body) {
+  const semesterId = Number(body?.semesterId);
+  if (!Number.isInteger(semesterId) || semesterId < 1) {
+    throw Object.assign(new Error('semesterId không hợp lệ'), { status: 400 });
+  }
+  const sem = await prisma.semester.findUnique({
+    where: { id: semesterId },
+    select: { id: true, status: true, name: true, year: true },
+  });
+  if (!sem) throw Object.assign(new Error('Không tìm thấy học kỳ'), { status: 404 });
+  if (sem.status !== 'ACTIVE') {
+    throw Object.assign(
+      new Error('Chỉ mở khóa được điểm trong học kỳ ACTIVE. Học kỳ này đã đổi trạng thái.'),
+      { status: 409 },
+    );
+  }
+
+  const raw = Array.isArray(body?.studentIds) ? body.studentIds : [];
+  const studentIds = [...new Set(raw.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))];
+  if (!studentIds.length) {
+    throw Object.assign(new Error('studentIds phải là mảng không rỗng'), { status: 400 });
+  }
+
+  // Cập nhật permanentAt cho những bản đã chín muồi để không lỡ tay xóa nhầm.
+  await finalizeMaturedGradeLocks({ semesterId });
+
+  const candidates = await prisma.studentSemesterGradeLock.findMany({
+    where: { semesterId, studentId: { in: studentIds } },
+    select: { id: true, studentId: true, permanentAt: true, createdAt: true },
+  });
+
+  const lockedIds = candidates
+    .filter((c) => c.permanentAt != null || isLockMatured(c.createdAt))
+    .map((c) => c.studentId);
+  const removableIds = candidates
+    .filter((c) => c.permanentAt == null && !isLockMatured(c.createdAt))
+    .map((c) => c.studentId);
+
+  if (lockedIds.length && !removableIds.length) {
+    throw Object.assign(
+      new Error(
+        `Đã chốt vĩnh viễn (>= ${GRADE_LOCK_FINALIZE_DAYS} ngày) cho ${lockedIds.length} học sinh — không thể mở khóa.`,
+      ),
+      { status: 409 },
+    );
+  }
+
+  let removedCount = 0;
+  if (removableIds.length) {
+    const result = await prisma.studentSemesterGradeLock.deleteMany({
+      where: { semesterId, studentId: { in: removableIds } },
+    });
+    removedCount = result.count;
+  }
+
+  return {
+    semesterId,
+    removedCount,
+    permanentSkipped: lockedIds,
+  };
 }
 
 module.exports = {
@@ -1451,6 +2133,8 @@ module.exports = {
   listSchedule,
   listStudentTimetable,
   createSchedule,
+  updateSchedule,
+  listScheduleHistory,
   listTimetables,
   createTimetable,
   listGradeEntries,
@@ -1462,5 +2146,10 @@ module.exports = {
   getYearSummary,
   getBehaviorStats,
   dashboardStats,
+  dashboardRecentStudents,
   metaClassNames,
+  listGradeLocks,
+  addGradeLocks,
+  removeGradeLocks,
+  finalizeMaturedGradeLocks,
 };

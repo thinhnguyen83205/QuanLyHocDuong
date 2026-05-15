@@ -1,11 +1,5 @@
 const { AppError } = require('../errors/AppError');
-
-function parseOptionalDate(raw, field) {
-  if (raw == null || String(raw).trim() === '') return undefined;
-  const d = new Date(String(raw));
-  if (Number.isNaN(d.getTime())) throw new AppError(`${field} không hợp lệ`, 400);
-  return String(raw);
-}
+const { parseOptionalDate } = require('./_helpers');
 
 /** @param {Record<string, unknown>} body */
 function validateCreateStudent(body) {

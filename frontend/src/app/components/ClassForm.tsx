@@ -2,14 +2,7 @@ import { useState, useEffect, type FormEvent, type ChangeEvent } from "react";
 import { api } from "../../lib/api";
 import { MotionButton } from "./MotionButton";
 
-interface Class {
-  id: number;
-  name: string;
-  grade: string;
-  teacher: string;
-  capacity: number;
-  room: string;
-}
+import type { Class } from "@/types";
 
 interface ClassFormProps {
   classData: Class | null;

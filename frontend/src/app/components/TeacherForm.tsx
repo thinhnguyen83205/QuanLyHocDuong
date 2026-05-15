@@ -3,24 +3,8 @@ import { api } from "../../lib/api";
 import { MotionButton } from "./MotionButton";
 
 const FALLBACK_CLASS_NAMES = ["10A1", "10A2", "10B1", "11B2", "12A3"];
-const defaultIntakeYear = new Date().getFullYear();
 
-interface Teacher {
-  id: number;
-  name: string;
-  email: string;
-  phone: string;
-  subject: string;
-  dateOfBirth: string;
-  gender: string;
-  address: string;
-  qualifications: string;
-  workStatus?: "TEACHING" | "ON_LEAVE";
-  isDepartmentHead?: boolean;
-  departmentSubject?: string;
-  assignedClasses: string[];
-  accountStatus?: "ACTIVE" | "BANNED" | "DELETED";
-}
+import type { Teacher } from "@/types";
 
 interface TeacherFormProps {
   teacher: Teacher | null;
@@ -45,8 +29,6 @@ const TeacherForm = ({ teacher, subjectOptions = [], onSave, onCancel }: Teacher
     assignedClasses: teacher?.assignedClasses || [],
     accountStatus: teacher?.accountStatus || "ACTIVE",
     cccd: "",
-    intakeYear: defaultIntakeYear,
-    majorCode: "CNTT",
   });
   const [classNames, setClassNames] = useState<string[]>(FALLBACK_CLASS_NAMES);
   const [files, setFiles] = useState({
@@ -99,8 +81,6 @@ const TeacherForm = ({ teacher, subjectOptions = [], onSave, onCancel }: Teacher
       assignedClasses: teacher?.assignedClasses || [],
       accountStatus: teacher?.accountStatus || "ACTIVE",
       cccd: "",
-      intakeYear: defaultIntakeYear,
-      majorCode: "CNTT",
     });
     setFiles({
       bachelorDegree: null,
@@ -160,14 +140,10 @@ const TeacherForm = ({ teacher, subjectOptions = [], onSave, onCancel }: Teacher
       ...formData,
       isDepartmentHead: formData.departmentRole === "HEAD",
       departmentSubject: formData.departmentRole === "HEAD" ? formData.departmentSubject : "",
-      intakeYear: formData.intakeYear,
-      majorCode: formData.majorCode,
       cccd: formData.cccd,
     };
     if (teacher) {
       delete payload.cccd;
-      delete payload.intakeYear;
-      delete payload.majorCode;
     }
     const hasFiles = Object.values(files).some(Boolean);
     if (!hasFiles) {
@@ -180,8 +156,6 @@ const TeacherForm = ({ teacher, subjectOptions = [], onSave, onCancel }: Teacher
       fd.append("email", formData.email);
     }
     fd.append("cccd", formData.cccd);
-    fd.append("intakeYear", String(formData.intakeYear));
-    fd.append("majorCode", formData.majorCode);
     fd.append("phone", formData.phone);
     fd.append("subject", formData.subject);
     fd.append("dateOfBirth", formData.dateOfBirth);
@@ -204,20 +178,8 @@ const TeacherForm = ({ teacher, subjectOptions = [], onSave, onCancel }: Teacher
 
   const handleChange = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
-    if (name === "intakeYear") {
-      const n = parseInt(value, 10);
-      setFormData({ ...formData, intakeYear: Number.isFinite(n) ? n : defaultIntakeYear });
-      return;
-    }
     if (name === "cccd") {
       setFormData({ ...formData, cccd: value.replace(/\D/g, "").slice(0, 12) });
-      return;
-    }
-    if (name === "majorCode") {
-      setFormData({
-        ...formData,
-        majorCode: value.toUpperCase().replace(/[^A-Za-z]/g, "").slice(0, 4),
-      });
       return;
     }
     setFormData({ ...formData, [name]: value });
@@ -349,64 +311,30 @@ const TeacherForm = ({ teacher, subjectOptions = [], onSave, onCancel }: Teacher
             />
           </div>
         ) : (
-          <div className="col-span-2 rounded-xl border border-amber-100 bg-amber-50/90 px-3 py-2 text-sm text-amber-950">
-            Email trường và mã GV (GV+YY+ngành+4 số) được tạo tự động. Đăng nhập bằng email + mật khẩu mặc định là số
-            CCCD — QR thẻ chỉ để nhận diện, không dùng đăng nhập.
+          <div className="col-span-2 rounded-xl border border-emerald-100 bg-emerald-50/90 px-3 py-2 text-sm text-emerald-950">
+            Email trường được tạo tự động. Đăng nhập bằng email và mật khẩu mặc định là số CCCD. QR trên thẻ chỉ để nhận
+            diện / check-in, không dùng đăng nhập.
           </div>
         )}
 
         {!teacher ? (
-          <>
-            <div>
-              <label className="mb-2 block text-sm font-medium text-gray-700">
-                CCCD / CMND <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="text"
-                name="cccd"
-                inputMode="numeric"
-                autoComplete="off"
-                value={formData.cccd}
-                onChange={handleChange}
-                className="w-full rounded-xl border border-gray-200 px-3 py-2 font-mono outline-none focus:ring-2 focus:ring-primary/25"
-                placeholder="9 hoặc 12 chữ số"
-                required
-                minLength={9}
-              />
-            </div>
-            <div>
-              <label className="mb-2 block text-sm font-medium text-gray-700">
-                Năm vào ngành / tuyển dụng <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="number"
-                name="intakeYear"
-                min={2000}
-                max={2099}
-                value={formData.intakeYear}
-                onChange={handleChange}
-                className="w-full rounded-xl border border-gray-200 px-3 py-2 font-mono outline-none focus:ring-2 focus:ring-primary/25"
-                required
-              />
-            </div>
-            <div>
-              <label className="mb-2 block text-sm font-medium text-gray-700">
-                Mã ngành (4 chữ A–Z) <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="text"
-                name="majorCode"
-                value={formData.majorCode}
-                onChange={handleChange}
-                maxLength={4}
-                minLength={4}
-                placeholder="CNTT"
-                className="w-full rounded-xl border border-gray-200 px-3 py-2 font-mono uppercase outline-none focus:ring-2 focus:ring-primary/25"
-                required
-                title="Đúng 4 chữ cái Latin (A–Z)"
-              />
-            </div>
-          </>
+          <div>
+            <label className="mb-2 block text-sm font-medium text-gray-700">
+              CCCD / CMND <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              name="cccd"
+              inputMode="numeric"
+              autoComplete="off"
+              value={formData.cccd}
+              onChange={handleChange}
+              className="w-full rounded-xl border border-gray-200 px-3 py-2 font-mono outline-none focus:ring-2 focus:ring-primary/25"
+              placeholder="9 hoặc 12 chữ số"
+              required
+              minLength={9}
+            />
+          </div>
         ) : null}
 
         <div>
@@ -552,7 +480,7 @@ const TeacherForm = ({ teacher, subjectOptions = [], onSave, onCancel }: Teacher
             required
           >
             <option value="TEACHING">Đang giảng dạy</option>
-            <option value="ON_LEAVE">Bảo lưu / tạm nghỉ</option>
+            <option value="ON_LEAVE">Nghỉ dạy</option>
           </select>
         </div>
 

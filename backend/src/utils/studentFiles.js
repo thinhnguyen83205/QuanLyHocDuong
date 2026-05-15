@@ -1,28 +1,6 @@
 const fs = require('fs/promises');
 const path = require('path');
-
-const UPLOAD_ROOT = path.join(__dirname, '..', '..', 'uploads');
-
-const ALLOWED_EXT = new Set(['.pdf', '.jpg', '.jpeg', '.png', '.webp']);
-
-function getUploadRoot() {
-  return UPLOAD_ROOT;
-}
-
-/** URL public (app serves /uploads) */
-function publicUrlForStoredPath(storedRelative) {
-  if (!storedRelative) return null;
-  const s = String(storedRelative).replace(/\\/g, '/');
-  return `/uploads/${s}`;
-}
-
-function safeExt(originalname) {
-  const ext = path.extname(String(originalname || '')).toLowerCase();
-  if (!ext || !ALLOWED_EXT.has(ext)) {
-    throw new Error(`Định dạng file không hợp lệ (chấp nhận: ${[...ALLOWED_EXT].join(', ')})`);
-  }
-  return ext;
-}
+const { UPLOAD_ROOT, ALLOWED_EXT, getUploadRoot, publicUrlForStoredPath, safeExt } = require('./files');
 
 /**
  * @param {number} studentId
@@ -67,9 +45,9 @@ async function removeStudentUploadDir(studentId) {
 
 module.exports = {
   UPLOAD_ROOT,
+  ALLOWED_EXT,
   getUploadRoot,
   publicUrlForStoredPath,
   persistStudentUploads,
   removeStudentUploadDir,
-  ALLOWED_EXT,
 };

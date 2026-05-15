@@ -9,19 +9,16 @@ import {
   School,
   QrCode,
   UserCheck,
-  Lock,
-  FileChartColumn,
-  Trophy,
   HeartHandshake,
   Inbox,
-  Download,
   Scale,
+  FileText,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { Sidebar, type SidebarNavItem } from "./Sidebar";
 import { Header, headerTitleFromNav } from "./Header";
 import { PageTransition } from "./PageTransition";
-import { NotificationProvider } from "../context/NotificationContext";
+import { NotificationProvider } from "../contexts/NotificationContext";
 import { api } from "../../lib/api";
 import { clearSessionStorage, isSessionExpired } from "../../lib/session";
 
@@ -40,7 +37,6 @@ const menuItems: SidebarNavItem[] = [
     label: "Đơn xin nghỉ",
     roles: ["ADMIN", "BGH", "TEACHER", "STAFF", "ACCOUNTANT"],
   },
-  { path: "/parent-accounts", icon: Users, label: "TK phụ huynh", roles: ["ADMIN", "BGH", "STAFF"] },
   {
     path: "/students",
     icon: Users,
@@ -75,19 +71,11 @@ const menuItems: SidebarNavItem[] = [
     label: "Phúc khảo điểm",
     roles: ["STUDENT", "PARENT", "TEACHER", "ADMIN", "BGH"],
   },
-  { path: "/export-report", icon: Download, label: "Xuất báo cáo", roles: ["ADMIN", "BGH", "ACCOUNTANT"] },
-  { path: "/semester-admin", icon: Lock, label: "Khóa/Tổng kết kỳ", roles: ["ADMIN", "BGH"] },
   {
-    path: "/year-results",
-    icon: FileChartColumn,
-    label: "Báo cáo hợp nhất",
-    roles: ["ADMIN", "BGH", "TEACHER", "STAFF", "ACCOUNTANT"],
-  },
-  {
-    path: "/ranking-combined",
-    icon: Trophy,
-    label: "BXH tổng hợp",
-    roles: ["ADMIN", "BGH", "TEACHER", "STUDENT", "STAFF", "ACCOUNTANT"],
+    path: "/reports",
+    icon: FileText,
+    label: "Báo cáo",
+    roles: ["ADMIN", "BGH", "TEACHER", "STAFF"],
   },
 ];
 
@@ -100,7 +88,6 @@ function isPathAllowed(pathname: string, role: string) {
     return ["ADMIN", "BGH", "TEACHER", "STAFF", "ACCOUNTANT"].includes(role);
   }
   if (pathname === "/parent-accounts") return role === "ADMIN" || role === "BGH" || role === "STAFF";
-  if (pathname === "/export-report") return role === "ADMIN" || role === "BGH" || role === "ACCOUNTANT";
   if (pathname === "/grade-appeals") {
     return ["STUDENT", "PARENT", "TEACHER", "ADMIN", "BGH"].includes(role);
   }

@@ -1,4 +1,3 @@
-/* eslint-disable no-console */
 require('../../backend/load-env');
 const { PrismaClient } = require('@prisma/client');
 const { hashPassword } = require('../../backend/src/utils/password');
@@ -9,6 +8,19 @@ const { writeTeacherQrPng } = require('../../backend/src/utils/teacherFiles');
 const prisma = new PrismaClient();
 
 async function main() {
+  const upsertRole = (name) =>
+    prisma.role.upsert({
+      where: { name },
+      update: {},
+      create: { name },
+    });
+  const upsertUser = (email, password, roleId, extra = {}) =>
+    prisma.user.upsert({
+      where: { email },
+      update: { password, roleId, ...extra },
+      create: { email, password, roleId, ...extra },
+    });
+
   const adminHash = await hashPassword('admin123');
   /** Giáo viên demo đầu — khớp nút "Demo nhanh" trên trang đăng nhập (teacher123). Các GV khác vẫn đăng nhập bằng số CCCD. */
   const teacherDemoAccountHash = await hashPassword('teacher123');
@@ -18,51 +30,15 @@ async function main() {
   const seedIntakeYear = 2026;
   const seedMajorCode = 'CNTT';
 
-  const roleAdmin = await prisma.role.upsert({
-    where: { name: 'ADMIN' },
-    update: {},
-    create: { name: 'ADMIN' },
-  });
-  const roleTeacher = await prisma.role.upsert({
-    where: { name: 'TEACHER' },
-    update: {},
-    create: { name: 'TEACHER' },
-  });
-  const roleStudent = await prisma.role.upsert({
-    where: { name: 'STUDENT' },
-    update: {},
-    create: { name: 'STUDENT' },
-  });
-  const roleParent = await prisma.role.upsert({
-    where: { name: 'PARENT' },
-    update: {},
-    create: { name: 'PARENT' },
-  });
-  const roleBgh = await prisma.role.upsert({
-    where: { name: 'BGH' },
-    update: {},
-    create: { name: 'BGH' },
-  });
-  const roleAccountant = await prisma.role.upsert({
-    where: { name: 'ACCOUNTANT' },
-    update: {},
-    create: { name: 'ACCOUNTANT' },
-  });
-  const roleStaff = await prisma.role.upsert({
-    where: { name: 'STAFF' },
-    update: {},
-    create: { name: 'STAFF' },
-  });
+  const roleAdmin = await upsertRole('ADMIN');
+  const roleTeacher = await upsertRole('TEACHER');
+  const roleStudent = await upsertRole('STUDENT');
+  const roleParent = await upsertRole('PARENT');
+  const roleBgh = await upsertRole('BGH');
+  const roleAccountant = await upsertRole('ACCOUNTANT');
+  const roleStaff = await upsertRole('STAFF');
 
-  await prisma.user.upsert({
-    where: { email: 'admin@school.edu.vn' },
-    update: { password: adminHash },
-    create: {
-      email: 'admin@school.edu.vn',
-      password: adminHash,
-      roleId: roleAdmin.id,
-    },
-  });
+  await upsertUser('admin@school.edu.vn', adminHash, roleAdmin.id);
 
   const teacherDefs = [
     {
@@ -115,10 +91,8 @@ async function main() {
   for (const t of teacherDefs) {
     const passHash =
       t.email === 'teacher@school.edu.vn' ? teacherDemoAccountHash : await hashPassword(t.cccd);
-    const user = await prisma.user.upsert({
-      where: { email: t.email },
-      update: { password: passHash, roleId: roleTeacher.id, mustChangePassword: true },
-      create: { email: t.email, password: passHash, roleId: roleTeacher.id, mustChangePassword: true },
+    const user = await upsertUser(t.email, passHash, roleTeacher.id, {
+      mustChangePassword: true,
     });
     const existingRow = await prisma.teacher.findUnique({
       where: { userId: user.id },
@@ -373,16 +347,187 @@ async function main() {
       parentName: 'Dương Minh Khang',
       parentPhone: '0922334455',
     },
+
+    // 10A1 — bổ sung
+    {
+      email: 'buithanhha@student.edu.vn',
+      name: 'Bùi Thanh Hà',
+      className: '10A1',
+      gender: 'FEMALE',
+      dob: new Date('2010-02-11'),
+      address: '12 Pasteur, Q1, TP.HCM',
+      phone: '0903334455',
+      parentName: 'Bùi Quang Minh',
+      parentPhone: '0913344556',
+    },
+    {
+      email: 'voquanganh@student.edu.vn',
+      name: 'Võ Quang Anh',
+      className: '10A1',
+      gender: 'MALE',
+      dob: new Date('2010-09-30'),
+      address: '78 Hai Bà Trưng, Q1, TP.HCM',
+      phone: '0903335566',
+      parentName: 'Võ Văn Tùng',
+      parentPhone: '0913355667',
+    },
+
+    // 10A2 — bổ sung
+    {
+      email: 'dothilinh@student.edu.vn',
+      name: 'Đỗ Thị Linh',
+      className: '10A2',
+      gender: 'FEMALE',
+      dob: new Date('2010-07-05'),
+      address: '15 Trần Quốc Toản, Q3, TP.HCM',
+      phone: '0904445566',
+      parentName: 'Đỗ Quốc Hưng',
+      parentPhone: '0914455667',
+    },
+    {
+      email: 'phankienhuy@student.edu.vn',
+      name: 'Phan Kiến Huy',
+      className: '10A2',
+      gender: 'MALE',
+      dob: new Date('2010-11-22'),
+      address: '60 Cao Thắng, Q3, TP.HCM',
+      phone: '0904456677',
+      parentName: 'Phan Trung Dũng',
+      parentPhone: '0914556677',
+    },
+    {
+      email: 'nguyenkhanhvy@student.edu.vn',
+      name: 'Nguyễn Khánh Vy',
+      className: '10A2',
+      gender: 'FEMALE',
+      dob: new Date('2010-04-18'),
+      address: '210 Lý Chính Thắng, Q3, TP.HCM',
+      phone: '0904467788',
+      parentName: 'Nguyễn Hoàng Long',
+      parentPhone: '0914667788',
+    },
+
+    // 10B1 — bổ sung
+    {
+      email: 'truonghaidang@student.edu.vn',
+      name: 'Trương Hải Đăng',
+      className: '10B1',
+      gender: 'MALE',
+      dob: new Date('2010-03-09'),
+      address: '88 Nguyễn Trãi, Q5, TP.HCM',
+      phone: '0905556677',
+      parentName: 'Trương Bá Lộc',
+      parentPhone: '0915566778',
+    },
+    {
+      email: 'haithilam@student.edu.vn',
+      name: 'Hà Thị Lam',
+      className: '10B1',
+      gender: 'FEMALE',
+      dob: new Date('2010-12-01'),
+      address: '47 Lương Nhữ Học, Q5, TP.HCM',
+      phone: '0905667788',
+      parentName: 'Hà Văn Thắng',
+      parentPhone: '0915677889',
+    },
+    {
+      email: 'lethanhtruc@student.edu.vn',
+      name: 'Lê Thanh Trúc',
+      className: '10B1',
+      gender: 'FEMALE',
+      dob: new Date('2010-06-27'),
+      address: '199 Hậu Giang, Q6, TP.HCM',
+      phone: '0905778899',
+      parentName: 'Lê Đình Khoa',
+      parentPhone: '0915788990',
+    },
+
+    // 11B2 — bổ sung
+    {
+      email: 'maingocphuong@student.edu.vn',
+      name: 'Mai Ngọc Phương',
+      className: '11B2',
+      gender: 'FEMALE',
+      dob: new Date('2009-01-19'),
+      address: '320 Sư Vạn Hạnh, Q10, TP.HCM',
+      phone: '0906667788',
+      parentName: 'Mai Đăng Hậu',
+      parentPhone: '0916678899',
+    },
+    {
+      email: 'trangiabach@student.edu.vn',
+      name: 'Trần Gia Bách',
+      className: '11B2',
+      gender: 'MALE',
+      dob: new Date('2009-08-08'),
+      address: '11 Tô Hiến Thành, Q10, TP.HCM',
+      phone: '0906778899',
+      parentName: 'Trần Quang Hùng',
+      parentPhone: '0916789900',
+    },
+    {
+      email: 'huynhmyduyen@student.edu.vn',
+      name: 'Huỳnh Mỹ Duyên',
+      className: '11B2',
+      gender: 'FEMALE',
+      dob: new Date('2009-10-14'),
+      address: '55 Thành Thái, Q10, TP.HCM',
+      phone: '0906889900',
+      parentName: 'Huỳnh Thanh Phong',
+      parentPhone: '0916899011',
+    },
+
+    // 12A3 — bổ sung
+    {
+      email: 'dangminhkhoa@student.edu.vn',
+      name: 'Đặng Minh Khoa',
+      className: '12A3',
+      gender: 'MALE',
+      dob: new Date('2008-03-22'),
+      address: '17 Nguyễn Thị Minh Khai, Q1, TP.HCM',
+      phone: '0907889900',
+      parentName: 'Đặng Văn Tài',
+      parentPhone: '0917890011',
+    },
+    {
+      email: 'caothithanh@student.edu.vn',
+      name: 'Cao Thị Thanh',
+      className: '12A3',
+      gender: 'FEMALE',
+      dob: new Date('2008-09-02'),
+      address: '230 Nguyễn Văn Cừ, Q5, TP.HCM',
+      phone: '0907990011',
+      parentName: 'Cao Hoàng Phúc',
+      parentPhone: '0917900112',
+    },
+    {
+      email: 'vuhoanglong@student.edu.vn',
+      name: 'Vũ Hoàng Long',
+      className: '12A3',
+      gender: 'MALE',
+      dob: new Date('2008-11-11'),
+      address: '8 Trần Phú, Q5, TP.HCM',
+      phone: '0908001122',
+      parentName: 'Vũ Đăng Khôi',
+      parentPhone: '0918001223',
+    },
+    {
+      email: 'tothanhthao@student.edu.vn',
+      name: 'Tô Thanh Thảo',
+      className: '12A3',
+      gender: 'FEMALE',
+      dob: new Date('2008-07-19'),
+      address: '64 Nguyễn Tri Phương, Q5, TP.HCM',
+      phone: '0908112233',
+      parentName: 'Tô Văn Hậu',
+      parentPhone: '0918112334',
+    },
   ];
 
   for (const s of studentDefs) {
     const cls = await prisma.class.findFirst({ where: { name: s.className } });
     const loginEmail = s.email === legacyDemoStudentEmail ? demoStudentEmail : s.email;
-    const user = await prisma.user.upsert({
-      where: { email: loginEmail },
-      update: { password: studentHash, roleId: roleStudent.id },
-      create: { email: loginEmail, password: studentHash, roleId: roleStudent.id },
-    });
+    const user = await upsertUser(loginEmail, studentHash, roleStudent.id);
     // Backward-compat: migrate old typo demo account (student.@school.edu.vn) to canonical account.
     if (loginEmail === demoStudentEmail) {
       await prisma.user.deleteMany({
@@ -436,11 +581,7 @@ async function main() {
   });
 
   const parentHash = await hashPassword('parent123');
-  const parentUser = await prisma.user.upsert({
-    where: { email: 'parent@school.edu.vn' },
-    update: { password: parentHash, roleId: roleParent.id },
-    create: { email: 'parent@school.edu.vn', password: parentHash, roleId: roleParent.id },
-  });
+  const parentUser = await upsertUser('parent@school.edu.vn', parentHash, roleParent.id);
   const demoParent = await prisma.parent.upsert({
     where: { userId: parentUser.id },
     update: { fullName: 'Phụ huynh (demo)', phone: '0900000001' },
@@ -464,21 +605,13 @@ async function main() {
   }
 
   const officeHash = await hashPassword('office123');
-  await prisma.user.upsert({
-    where: { email: 'bgh@school.edu.vn' },
-    update: { password: officeHash, roleId: roleBgh.id },
-    create: { email: 'bgh@school.edu.vn', password: officeHash, roleId: roleBgh.id },
-  });
-  await prisma.user.upsert({
-    where: { email: 'accountant@school.edu.vn' },
-    update: { password: officeHash, roleId: roleAccountant.id },
-    create: { email: 'accountant@school.edu.vn', password: officeHash, roleId: roleAccountant.id },
-  });
-  await prisma.user.upsert({
-    where: { email: 'staff@school.edu.vn' },
-    update: { password: officeHash, roleId: roleStaff.id },
-    create: { email: 'staff@school.edu.vn', password: officeHash, roleId: roleStaff.id },
-  });
+  for (const [email, roleId] of [
+    ['bgh@school.edu.vn', roleBgh.id],
+    ['accountant@school.edu.vn', roleAccountant.id],
+    ['staff@school.edu.vn', roleStaff.id],
+  ]) {
+    await upsertUser(email, officeHash, roleId);
+  }
   const subjVan = await prisma.subject.findFirst({ where: { name: 'Văn' } });
   const subjAnh = await prisma.subject.findFirst({ where: { name: 'Tiếng Anh' } });
 

@@ -1,4 +1,5 @@
 const { AppError } = require('../errors/AppError');
+const { logger } = require('../lib/logger');
 
 function sendError(res, req, status, message, code = 'INTERNAL_ERROR') {
   return res.status(status).json({
@@ -49,15 +50,11 @@ function errorHandler(err, req, res, next) {
   const message = err.message || 'Lỗi server';
 
   if (status >= 500) {
-    console.error(
-      JSON.stringify({
-        level: 'error',
-        type: 'unhandled_error',
-        requestId: req.id || null,
-        message,
-        stack: err?.stack || null,
-      }),
-    );
+    logger.error('unhandled_error', {
+      requestId: req.id || null,
+      message,
+      stack: err?.stack || null,
+    });
   }
 
   const code = status >= 500 ? 'INTERNAL_ERROR' : 'REQUEST_ERROR';

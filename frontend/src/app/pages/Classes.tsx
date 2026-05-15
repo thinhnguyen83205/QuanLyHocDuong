@@ -10,16 +10,7 @@ import { api } from "../../lib/api";
 import { unwrapData } from "../../lib/apiEnvelope";
 import { alertApiError } from "../../lib/httpError";
 
-interface Class {
-  id: number;
-  name: string;
-  grade: string;
-  teacher: string;
-  homeroomTeacher?: string;
-  studentCount: number;
-  capacity: number;
-  room: string;
-}
+import type { Class } from "@/types";
 
 const Classes = () => {
   const navigate = useNavigate();
@@ -157,9 +148,9 @@ const Classes = () => {
                 <p className="text-sm text-gray-500">Khối {cls.grade}</p>
               </div>
               <span
-                className={`rounded-full px-3 py-1 text-xs font-medium ${getUtilizationColor(cls.studentCount, cls.capacity)}`}
+                className={`rounded-full px-3 py-1 text-xs font-medium ${getUtilizationColor(cls.studentCount ?? 0, cls.capacity)}`}
               >
-                {Math.round((cls.studentCount / cls.capacity) * 100)}%
+                {Math.round(((cls.studentCount ?? 0) / cls.capacity) * 100)}%
               </span>
             </div>
 
@@ -176,7 +167,7 @@ const Classes = () => {
               <div className="flex items-center gap-2 text-sm text-gray-600">
                 <Users className="h-4 w-4 text-gray-400" />
                 <span>
-                  {cls.studentCount}/{cls.capacity} học sinh
+                  {cls.studentCount ?? 0}/{cls.capacity} học sinh
                 </span>
               </div>
               <div className="text-sm text-gray-600">
@@ -188,14 +179,14 @@ const Classes = () => {
               <div className="h-2 w-full rounded-full bg-gray-200">
                 <motion.div
                   className={`h-2 rounded-full ${
-                    cls.studentCount / cls.capacity >= 0.9
+                    (cls.studentCount ?? 0) / cls.capacity >= 0.9
                       ? "bg-red-500"
-                      : cls.studentCount / cls.capacity >= 0.7
+                      : (cls.studentCount ?? 0) / cls.capacity >= 0.7
                         ? "bg-yellow-500"
                         : "bg-emerald-500"
                   }`}
                   initial={{ width: 0 }}
-                  animate={{ width: `${(cls.studentCount / cls.capacity) * 100}%` }}
+                  animate={{ width: `${((cls.studentCount ?? 0) / cls.capacity) * 100}%` }}
                   transition={{ duration: 0.5, ease: "easeOut" }}
                 />
               </div>

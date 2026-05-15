@@ -1,4 +1,3 @@
-/* eslint-disable no-console */
 const prisma = require("../src/lib/prisma");
 
 async function ensureSemester(year) {

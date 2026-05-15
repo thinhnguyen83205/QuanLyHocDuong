@@ -55,9 +55,15 @@ async function setStudentStatuses({ studentId, isActive, accountStatus, studySta
   /** @type {Record<string, unknown>} */
   const studentData = {};
 
+  let isActiveParsed;
   if (typeof isActive === 'boolean') {
-    userData.isActive = isActive;
+    isActiveParsed = isActive;
+  } else if (isActive === 'true' || isActive === '1' || isActive === 1) {
+    isActiveParsed = true;
+  } else if (isActive === 'false' || isActive === '0' || isActive === 0) {
+    isActiveParsed = false;
   }
+
   if (accountStatus != null) {
     const st = String(accountStatus).toUpperCase();
     if (!['ACTIVE', 'BANNED', 'DELETED'].includes(st)) {
@@ -66,8 +72,21 @@ async function setStudentStatuses({ studentId, isActive, accountStatus, studySta
     userData.accountStatus = st;
     if (st === 'DELETED') {
       userData.isActive = false;
+      userData.accountDeletedAt = new Date();
+    }
+    if (st === 'ACTIVE') {
+      userData.accountDeletedAt = null;
+      userData.isActive = isActiveParsed === false ? false : true;
+    }
+    if (st === 'BANNED') {
+      userData.accountDeletedAt = null;
     }
   }
+
+  if (isActiveParsed !== undefined && userData.isActive === undefined) {
+    userData.isActive = isActiveParsed;
+  }
+
   if (studyStatus != null) {
     const ss = String(studyStatus).toUpperCase();
     if (!['STUDYING', 'ON_LEAVE'].includes(ss)) {
@@ -79,10 +98,12 @@ async function setStudentStatuses({ studentId, isActive, accountStatus, studySta
     throw new AppError('Không có thay đổi trạng thái', 400);
   }
 
-  await prisma.user.update({
-    where: { id: student.userId },
-    data: userData,
-  });
+  if (Object.keys(userData).length > 0) {
+    await prisma.user.update({
+      where: { id: student.userId },
+      data: userData,
+    });
+  }
   if (Object.keys(studentData).length > 0) {
     await prisma.student.update({
       where: { id: sid },

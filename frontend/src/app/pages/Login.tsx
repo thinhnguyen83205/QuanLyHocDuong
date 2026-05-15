@@ -24,7 +24,13 @@ const Login = () => {
     if (localStorage.getItem("isLoggedIn")) navigate("/", { replace: true });
   }, [navigate]);
 
-  /** Demo khi backend không chạy — HS sau seed: mã đầu tiên HS26CNTT0001 (demo@student) */
+  /** Demo: học sinh đầu seed — email student@school.edu.vn, mật khẩu student123 */
+  const demoStudent = {
+    email: "student@school.edu.vn",
+    password: "student123",
+    role: "STUDENT",
+    name: "Nguyễn Minh Tuấn",
+  };
   const demoStaff = [
     { email: "admin@school.edu.vn", password: "admin123", role: "ADMIN", name: "Quản trị viên" },
     { email: "teacher@school.edu.vn", password: "teacher123", role: "TEACHER", name: "Nguyễn Văn An" },
@@ -33,12 +39,6 @@ const Login = () => {
     { email: "accountant@school.edu.vn", password: "office123", role: "ACCOUNTANT", name: "Kế toán (demo)" },
     { email: "staff@school.edu.vn", password: "office123", role: "STAFF", name: "Văn phòng (demo)" },
   ];
-  const demoStudent = {
-    studentCode: "HS26CNTT0001",
-    password: "student123",
-    role: "STUDENT",
-    name: "Nguyễn Minh Tuấn",
-  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -82,7 +82,7 @@ const Login = () => {
         localStorage.setItem("userName", data.name);
         localStorage.setItem(
           "userEmail",
-          data.email || (mode === "staff" ? staffId : ""),
+          data.email || (mode === "staff" ? staffId : formData.studentCode.trim()),
         );
         const access = accessCandidate;
         if (access) {
@@ -145,25 +145,23 @@ const Login = () => {
         return;
       }
     } else {
-      if (
-        formData.studentCode.trim().toUpperCase() === demoStudent.studentCode &&
-        formData.password === demoStudent.password
-      ) {
+      const id = formData.studentCode.trim().toLowerCase();
+      if (id === demoStudent.email.toLowerCase() && formData.password === demoStudent.password) {
         localStorage.setItem("isLoggedIn", "true");
         localStorage.setItem("userRole", demoStudent.role);
         localStorage.setItem("userName", demoStudent.name);
-        localStorage.setItem("userEmail", "");
+        localStorage.setItem("userEmail", demoStudent.email);
         localStorage.removeItem("accessToken");
         saveSessionFromToken(undefined);
         localStorage.removeItem("userId");
-        localStorage.setItem("studentCode", demoStudent.studentCode);
+        localStorage.removeItem("studentCode");
         navigate("/");
         return;
       }
     }
 
     setError(
-      "Đăng nhập thất bại. Với API: học sinh dùng mã HS + mật khẩu (không dùng email). Hoặc thử demo khi backend tắt."
+      "Đăng nhập thất bại. Học sinh: email trường hoặc mã trên QR điểm danh + mật khẩu. Hoặc thử nút demo khi backend tắt.",
     );
   };
 
@@ -248,23 +246,27 @@ const Login = () => {
                 </div>
               ) : (
                 <div>
-                  <label className="mb-2 block text-sm font-medium text-gray-700">Mã học sinh (studentCode)</label>
+                  <label className="mb-2 block text-sm font-medium text-gray-700">Email trường hoặc mã điểm danh</label>
                   <div className="relative">
                     <IdCard className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
                     <input
                       type="text"
                       autoComplete="username"
                       value={formData.studentCode}
-                      onChange={(e) =>
-                        setFormData({ ...formData, studentCode: e.target.value.toUpperCase() })
-                      }
-                      className="w-full rounded-xl border border-gray-200 py-3 pl-11 pr-4 font-mono uppercase outline-none transition-all focus:border-primary/40 focus:ring-2 focus:ring-primary/25"
-                      placeholder="VD: HS26CNTT0001"
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setFormData({
+                          ...formData,
+                          studentCode: v.includes("@") ? v : v.toUpperCase(),
+                        });
+                      }}
+                      className="w-full rounded-xl border border-gray-200 py-3 pl-11 pr-4 outline-none transition-all focus:border-primary/40 focus:ring-2 focus:ring-primary/25"
+                      placeholder="VD: ten@student.edu.vn"
                       required
                     />
                   </div>
                   <p className="mt-1 text-xs text-gray-500">
-                    Không quét QR để đăng nhập. QR chỉ dùng tại cổng trường / điểm danh.
+                    Có thể dùng email trường hoặc mã in trên QR điểm danh. QR không thay thế mật khẩu.
                   </p>
                 </div>
               )}
@@ -327,7 +329,7 @@ const Login = () => {
                     setMode("student");
                     setFormData({
                       email: "",
-                      studentCode: demoStudent.studentCode,
+                      studentCode: demoStudent.email,
                       password: demoStudent.password,
                     });
                   }}
@@ -335,7 +337,7 @@ const Login = () => {
                   whileTap={{ scale: 0.99 }}
                   className="w-full rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-left transition-colors hover:bg-emerald-100"
                 >
-                  <p className="text-sm font-medium text-emerald-900">Học sinh: {demoStudent.studentCode}</p>
+                  <p className="text-sm font-medium text-emerald-900">Học sinh: {demoStudent.email}</p>
                   <p className="text-xs text-emerald-700">Mật khẩu: {demoStudent.password} (sau khi chạy seed)</p>
                 </motion.button>
               </div>

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Card } from "../components/Card";
 import { MotionButton } from "../components/MotionButton";
 import { api } from "../../lib/api";
+import { extractApiErrorMessage } from "../../lib/httpError";
 
 interface ParentRow {
   id: number;
@@ -54,11 +55,7 @@ const ParentAccountsAdmin = () => {
       await load();
       setLinkParentId(data.parentId);
     } catch (ex: unknown) {
-      const m =
-        typeof ex === "object" && ex && "response" in ex
-          ? String((ex as { response?: { data?: { message?: string } } }).response?.data?.message || "")
-          : "";
-      setErr(m || "Tạo thất bại.");
+      setErr(extractApiErrorMessage(ex) || "Tạo thất bại.");
     }
   };
 
@@ -80,11 +77,7 @@ const ParentAccountsAdmin = () => {
       setRelation("");
       await load();
     } catch (ex: unknown) {
-      const m =
-        typeof ex === "object" && ex && "response" in ex
-          ? String((ex as { response?: { data?: { message?: string } } }).response?.data?.message || "")
-          : "";
-      setErr(m || "Liên kết thất bại.");
+      setErr(extractApiErrorMessage(ex) || "Liên kết thất bại.");
     }
   };
 

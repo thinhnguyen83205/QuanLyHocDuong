@@ -1,20 +1,5 @@
 const { AppError } = require('../errors/AppError');
-
-function parseAcademicYear(raw) {
-  const value = String(raw || '').trim();
-  const m = /^(\d{4})\s*[-/]\s*(\d{4})$/.exec(value);
-  if (!m) throw new AppError('academicYear phải theo định dạng YYYY-YYYY', 400);
-  const start = Number(m[1]);
-  const end = Number(m[2]);
-  if (end !== start + 1) throw new AppError('academicYear không hợp lệ (ví dụ: 2025-2026)', 400);
-  return `${start}-${end}`;
-}
-
-function parsePositiveInt(raw, field) {
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1) throw new AppError(`${field} không hợp lệ`, 400);
-  return n;
-}
+const { parseAcademicYear, parsePositiveInt } = require('./_helpers');
 
 /** @param {Record<string, unknown>} body */
 function validateCreateTimetable(body) {

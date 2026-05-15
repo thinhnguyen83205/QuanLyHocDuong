@@ -1,0 +1,23 @@
+# Đảm bảo line ending đồng nhất (LF cho mã nguồn) qua mọi OS
+* text=auto eol=lf
+
+# File nhị phân — không tự convert
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.pdf binary
+*.ico binary
+*.zip binary
+*.gz binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.eot binary
+*.otf binary
+
+# Windows-specific files
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

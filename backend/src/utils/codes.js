@@ -169,6 +169,31 @@ function normalizeStudentCode(raw) {
   return m ? m[1].toUpperCase() : s.replace(/\s+/g, '');
 }
 
+/**
+ * Nănh / năm nhập học dùng nội bộ để sinh mã tuần tự — mặc định năm hiện tại + CNTT khi client không gửi.
+ * @param {Record<string, unknown>} [body]
+ * @returns {{ intakeYear: number, majorCode: string }}
+ */
+function resolveIntakeYearMajor(body = {}) {
+  let intakeYear = new Date().getFullYear();
+  let majorCode = 'CNTT';
+  try {
+    if (body.intakeYear != null && String(body.intakeYear).trim() !== '') {
+      intakeYear = parseIntakeYear(body.intakeYear);
+    }
+  } catch {
+    intakeYear = new Date().getFullYear();
+  }
+  try {
+    if (body.majorCode != null && String(body.majorCode).trim() !== '') {
+      majorCode = parseMajorCode(body.majorCode);
+    }
+  } catch {
+    majorCode = 'CNTT';
+  }
+  return { intakeYear, majorCode };
+}
+
 module.exports = {
   STUDENT_PREFIX,
   TEACHER_PREFIX,
@@ -186,4 +211,5 @@ module.exports = {
   generateUniqueStudentCode,
   generateUniqueTeacherCode,
   normalizeStudentCode,
+  resolveIntakeYearMajor,
 };

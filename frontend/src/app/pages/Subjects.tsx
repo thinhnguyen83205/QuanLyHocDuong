@@ -15,6 +15,7 @@ interface Subject {
   credits: number;
   teacherCount: number;
   color: string;
+  grade?: number | null;
   teacherId?: number;
   teacherName?: string;
 }
@@ -44,6 +45,7 @@ const Subjects = () => {
   }, [loadSubjects]);
 
   const [searchTerm, setSearchTerm] = useState("");
+  const [selectedGrade, setSelectedGrade] = useState<"all" | "10" | "11" | "12">("all");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
   const [teacherOptions, setTeacherOptions] = useState<TeacherOpt[]>([]);
@@ -65,10 +67,21 @@ const Subjects = () => {
     };
   }, [isModalOpen]);
 
-  const filteredSubjects = subjects.filter(subject =>
-    subject.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    subject.code.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filteredSubjects = subjects.filter((subject) => {
+    const matchedSearch =
+      subject.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      subject.code.toLowerCase().includes(searchTerm.toLowerCase());
+    if (!matchedSearch) return false;
+    if (selectedGrade === "all") return true;
+    return Number(subject.grade) === Number(selectedGrade);
+  });
+
+  const groupedSubjects = {
+    "10": filteredSubjects.filter((s) => s.grade === 10),
+    "11": filteredSubjects.filter((s) => s.grade === 11),
+    "12": filteredSubjects.filter((s) => s.grade === 12),
+    common: filteredSubjects.filter((s) => s.grade == null),
+  };
 
   const handleAddSubject = () => {
     setEditingSubject(null);
@@ -103,6 +116,7 @@ const Subjects = () => {
       description: formData.get("description") as string,
       credits: parseInt(formData.get("credits") as string, 10),
       color: (formData.get("color") as string) || "blue",
+      grade: Number(formData.get("grade") as string),
     };
 
     try {
@@ -164,69 +178,95 @@ const Subjects = () => {
       </div>
 
       <Card hover={false}>
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
-          <input
-            type="text"
-            placeholder="Tìm kiếm theo tên, mã môn..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full rounded-xl border border-gray-200 py-2.5 pl-10 pr-4 outline-none focus:border-primary/40 focus:ring-2 focus:ring-primary/25"
-          />
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
+            <input
+              type="text"
+              placeholder="Tìm kiếm theo tên, mã môn..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full rounded-xl border border-gray-200 py-2.5 pl-10 pr-4 outline-none focus:border-primary/40 focus:ring-2 focus:ring-primary/25"
+            />
+          </div>
+          <select
+            value={selectedGrade}
+            onChange={(e) => setSelectedGrade(e.target.value as "all" | "10" | "11" | "12")}
+            className="w-full rounded-xl border border-gray-200 px-3 py-2.5 outline-none focus:border-primary/40 focus:ring-2 focus:ring-primary/25"
+          >
+            <option value="all">Tất cả khối</option>
+            <option value="10">Khối 10</option>
+            <option value="11">Khối 11</option>
+            <option value="12">Khối 12</option>
+          </select>
         </div>
       </Card>
 
-      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
-        {filteredSubjects.map((subject) => (
-          <Card key={subject.id} className="!p-0 overflow-hidden">
-            <div className={`${getColorClass(subject.color)} h-2`} />
-            <div className="p-6">
-              <div className="flex items-start justify-between mb-4">
-                <div className={`${getColorClass(subject.color)} p-3 rounded-lg`}>
-                  <BookOpen className="w-6 h-6 text-white" />
-                </div>
-                <span className="px-2 py-1 bg-gray-100 text-gray-700 rounded text-xs font-medium">
-                  {subject.code}
-                </span>
-              </div>
+      {(["10", "11", "12", "common"] as const).map((group) => {
+        const list = groupedSubjects[group];
+        if (list.length === 0) return null;
+        const title =
+          group === "common" ? "Môn dùng chung mọi khối" : `Khối ${group}`;
+        return (
+          <div key={`group-${group}`} className="space-y-3">
+            <h3 className="text-sm font-semibold uppercase tracking-wide text-gray-600">{title}</h3>
+            <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
+              {list.map((subject) => (
+                <Card key={subject.id} className="!p-0 overflow-hidden">
+                  <div className={`${getColorClass(subject.color)} h-2`} />
+                  <div className="p-6">
+                    <div className="mb-4 flex items-start justify-between">
+                      <div className={`${getColorClass(subject.color)} rounded-lg p-3`}>
+                        <BookOpen className="h-6 w-6 text-white" />
+                      </div>
+                      <span className="rounded bg-gray-100 px-2 py-1 text-xs font-medium text-gray-700">
+                        {subject.code}
+                      </span>
+                    </div>
 
-              <h3 className="text-lg font-semibold text-gray-900 mb-2">{subject.name}</h3>
-              <p className="text-xs text-gray-500 mb-1">GV: {subject.teacherName || "—"}</p>
-              <p className="text-sm text-gray-600 mb-4 line-clamp-2">{subject.description}</p>
+                    <h3 className="mb-2 text-lg font-semibold text-gray-900">{subject.name}</h3>
+                    <p className="mb-1 text-xs text-gray-500">GV: {subject.teacherName || "—"}</p>
+                    <p className="mb-1 text-xs text-gray-500">
+                      Khối: {subject.grade ?? "Dùng chung"}
+                    </p>
+                    <p className="mb-4 line-clamp-2 text-sm text-gray-600">{subject.description}</p>
 
-              <div className="flex items-center justify-between mb-4 text-sm">
-                <span className="text-gray-600">
-                  <span className="font-medium text-gray-900">{subject.credits}</span> tiết/tuần
-                </span>
-                <span className="text-gray-600">
-                  <span className="font-medium text-gray-900">{subject.teacherCount}</span> GV
-                </span>
-              </div>
+                    <div className="mb-4 flex items-center justify-between text-sm">
+                      <span className="text-gray-600">
+                        <span className="font-medium text-gray-900">{subject.credits}</span> tiết/tuần
+                      </span>
+                      <span className="text-gray-600">
+                        <span className="font-medium text-gray-900">{subject.teacherCount}</span> GV
+                      </span>
+                    </div>
 
-              <div className="flex gap-2">
-                <MotionButton
-                  type="button"
-                  variant="primary"
-                  className="flex-1 !bg-primary/10 !py-2 !text-primary !shadow-none hover:!bg-primary/15"
-                  onClick={() => handleEditSubject(subject)}
-                >
-                  <Edit className="h-4 w-4" />
-                  Sửa
-                </MotionButton>
-                <motion.button
-                  type="button"
-                  whileHover={{ scale: 1.05 }}
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => handleDeleteSubject(subject.id)}
-                  className="rounded-xl border border-red-200 px-3 py-2 text-red-600 hover:bg-red-50"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </motion.button>
-              </div>
+                    <div className="flex gap-2">
+                      <MotionButton
+                        type="button"
+                        variant="primary"
+                        className="flex-1 !bg-primary/10 !py-2 !text-primary !shadow-none hover:!bg-primary/15"
+                        onClick={() => handleEditSubject(subject)}
+                      >
+                        <Edit className="h-4 w-4" />
+                        Sửa
+                      </MotionButton>
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.05 }}
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() => handleDeleteSubject(subject.id)}
+                        className="rounded-xl border border-red-200 px-3 py-2 text-red-600 hover:bg-red-50"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </motion.button>
+                    </div>
+                  </div>
+                </Card>
+              ))}
             </div>
-          </Card>
-        ))}
-      </div>
+          </div>
+        );
+      })}
 
       {filteredSubjects.length === 0 ? (
         <Card hover={false} className="py-12 text-center">
@@ -258,6 +298,22 @@ const Subjects = () => {
                   {t.name}
                 </option>
               ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-2 block text-sm font-medium text-gray-700">
+              Khối áp dụng <span className="text-red-500">*</span>
+            </label>
+            <select
+              name="grade"
+              defaultValue={editingSubject?.grade != null ? String(editingSubject.grade) : "10"}
+              className="w-full rounded-xl border border-gray-200 px-3 py-2 outline-none focus:ring-2 focus:ring-primary/25"
+              required
+            >
+              <option value="10">Khối 10</option>
+              <option value="11">Khối 11</option>
+              <option value="12">Khối 12</option>
             </select>
           </div>
 

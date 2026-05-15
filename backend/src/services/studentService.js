@@ -4,15 +4,12 @@ const prisma = require('../lib/prisma');
 const { hashPassword } = require('../utils/password');
 const { genderToVi, viToGender, avatarUrl } = require('../utils/schoolMappers');
 const { AppError } = require('../errors/AppError');
-const {
-  generateUniqueStudentCode,
-  parseIntakeYear,
-  parseMajorCode,
-} = require('../utils/codes');
+const { generateUniqueStudentCode, parseIntakeYear, parseMajorCode, resolveIntakeYearMajor } = require('../utils/codes');
 const { parseAndValidateCccd } = require('../utils/cccd');
 const { assertCccdGloballyAvailable } = require('../utils/cccdAvailability');
 const { allocateUniqueSchoolEmail } = require('../utils/studentEmail');
 const { publicUrlForStoredPath, persistStudentUploads, removeStudentUploadDir } = require('../utils/studentFiles');
+const { logger } = require('../lib/logger');
 
 const DEFAULT_STUDENT_PASSWORD = 'student123';
 
@@ -50,6 +47,7 @@ function formatStudent(s) {
     },
     studyStatus: s.studyStatus || 'STUDYING',
     accountStatus: u?.accountStatus || (u?.isActive === false ? 'BANNED' : 'ACTIVE'),
+    accountDeletedAt: u?.accountDeletedAt ? u.accountDeletedAt.toISOString() : null,
     mustChangePassword: u?.mustChangePassword === true,
     accountActive:
       u?.isActive !== false &&
@@ -240,15 +238,7 @@ async function createStudent(body) {
     throw new AppError('Ngày sinh không hợp lệ', 400);
   }
 
-  let intakeYear;
-  let majorCode;
-  try {
-    intakeYear = parseIntakeYear(body.intakeYear);
-    majorCode = parseMajorCode(body.majorCode);
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : 'Dữ liệu năm nhập học / mã ngành không hợp lệ';
-    throw new AppError(msg, 400);
-  }
+  const { intakeYear, majorCode } = resolveIntakeYearMajor(body);
 
   return prisma.$transaction(async (tx) => {
     const studentCode = await generateUniqueStudentCode(tx, { intakeYear, majorCode });
@@ -331,15 +321,7 @@ async function createStudentWithProfile(body, files) {
     throw new AppError('Ngày sinh không hợp lệ', 400);
   }
 
-  let intakeYear;
-  let majorCode;
-  try {
-    intakeYear = parseIntakeYear(body.intakeYear);
-    majorCode = parseMajorCode(body.majorCode);
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : 'Dữ liệu năm nhập học / mã ngành không hợp lệ';
-    throw new AppError(msg, 400);
-  }
+  const { intakeYear, majorCode } = resolveIntakeYearMajor(body);
 
   const pwd = await hashPassword(cccd);
 
@@ -588,10 +570,37 @@ async function deleteStudent(id) {
   try {
     await removeStudentUploadDir(sid);
   } catch (e) {
-    console.error('removeStudentUploadDir', e);
+    logger.error('removeStudentUploadDir', e);
   }
   await prisma.user.delete({ where: { id: s.userId } });
   return true;
+}
+
+const SOFT_DELETE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Xóa vĩnh viễn học sinh đã ở thùng rác quá 30 ngày (gọi định kỳ từ server). */
+async function purgeStudentsPastSoftDeleteRetention() {
+  const cutoff = new Date(Date.now() - SOFT_DELETE_RETENTION_MS);
+  const rows = await prisma.student.findMany({
+    where: {
+      user: {
+        accountStatus: 'DELETED',
+        accountDeletedAt: { not: null, lte: cutoff },
+      },
+    },
+    select: { id: true },
+  });
+  let count = 0;
+  for (const { id } of rows) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      const ok = await deleteStudent(id);
+      if (ok) count += 1;
+    } catch (e) {
+      logger.error({ err: e, studentId: id }, 'purgeStudentsPastSoftDeleteRetention');
+    }
+  }
+  return { count };
 }
 
 async function listStudentsByAcademicYear(filters = {}) {
@@ -694,6 +703,7 @@ module.exports = {
   importStudentsFromBuffer,
   updateStudent,
   deleteStudent,
+  purgeStudentsPastSoftDeleteRetention,
   listStudentsByAcademicYear,
   upsertStudentRecord,
 };

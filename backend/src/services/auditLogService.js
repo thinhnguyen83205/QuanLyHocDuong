@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const { logger } = require('../lib/logger');
 
 /**
  * @param {object} p
@@ -25,7 +26,7 @@ async function writeAuditLog(p) {
       },
     });
   } catch (e) {
-    console.error(JSON.stringify({ level: 'error', type: 'audit_log_failed', message: String(e?.message || e) }));
+    logger.error('audit_log_failed', e);
   }
 }
 

@@ -5,21 +5,7 @@ import { MotionButton } from "./MotionButton";
 /** Khớp seed backend — dùng khi chưa gọi được API */
 const FALLBACK_CLASS_NAMES = ["10A1", "10A2", "10B1", "11B2", "12A3"];
 
-interface Student {
-  id: number;
-  studentCode?: string;
-  intakeYear?: number;
-  majorCode?: string;
-  name: string;
-  dateOfBirth: string;
-  gender: string;
-  address: string;
-  phone: string;
-  email: string;
-  className: string;
-  parentName: string;
-  parentPhone: string;
-}
+import type { Student } from "@/types";
 
 interface StudentFormProps {
   student: Student | null;
@@ -28,8 +14,6 @@ interface StudentFormProps {
   onSaveFull?: (formData: FormData) => void | Promise<void>;
   onCancel: () => void;
 }
-
-const defaultIntakeYear = new Date().getFullYear();
 
 const StudentForm = ({ student, onSave, onSaveFull, onCancel }: StudentFormProps) => {
   const [files, setFiles] = useState({
@@ -59,8 +43,6 @@ const StudentForm = ({ student, onSave, onSaveFull, onCancel }: StudentFormProps
     className: student?.className || "10A1",
     parentName: student?.parentName || "",
     parentPhone: student?.parentPhone || "",
-    intakeYear: student?.intakeYear ?? defaultIntakeYear,
-    majorCode: (student?.majorCode || "CNTT").toUpperCase(),
     cccd: "",
   });
 
@@ -98,8 +80,6 @@ const StudentForm = ({ student, onSave, onSaveFull, onCancel }: StudentFormProps
       className: student?.className || "10A1",
       parentName: student?.parentName || "",
       parentPhone: student?.parentPhone || "",
-      intakeYear: student?.intakeYear ?? defaultIntakeYear,
-      majorCode: (student?.majorCode || "CNTT").toUpperCase(),
       cccd: "",
     });
     if (!student) {
@@ -130,8 +110,6 @@ const StudentForm = ({ student, onSave, onSaveFull, onCancel }: StudentFormProps
       fd.append("dateOfBirth", formData.dateOfBirth);
       fd.append("gender", formData.gender);
       fd.append("className", formData.className);
-      fd.append("intakeYear", String(formData.intakeYear));
-      fd.append("majorCode", formData.majorCode);
       fd.append("cccd", digits);
       if (formData.address) fd.append("address", formData.address);
       if (formData.phone) fd.append("phone", formData.phone);
@@ -150,15 +128,6 @@ const StudentForm = ({ student, onSave, onSaveFull, onCancel }: StudentFormProps
 
   const handleChange = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
-    if (name === "majorCode") {
-      setFormData({ ...formData, majorCode: value.toUpperCase().replace(/[^A-Za-z]/g, "").slice(0, 4) });
-      return;
-    }
-    if (name === "intakeYear") {
-      const n = parseInt(value, 10);
-      setFormData({ ...formData, intakeYear: Number.isFinite(n) ? n : defaultIntakeYear });
-      return;
-    }
     setFormData({
       ...formData,
       [name]: value,
@@ -280,85 +249,36 @@ const StudentForm = ({ student, onSave, onSaveFull, onCancel }: StudentFormProps
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       {isNewFull ? (
-        <p className="rounded-xl border border-amber-100 bg-amber-50/90 px-3 py-2 text-sm text-amber-950">
-          Email và mã học sinh được hệ thống tạo tự động. Mật khẩu đăng nhập mặc định là số CCCD — học sinh phải đổi mật khẩu
-          lần đầu.
+        <p className="rounded-xl border border-emerald-100 bg-emerald-50/90 px-3 py-2.5 text-sm text-emerald-950">
+          Hệ thống tạo email trường tự động. Mật khẩu đăng nhập mặc định là số CCCD — học sinh đăng nhập bằng{" "}
+          <strong>email trường</strong> (hoặc mã trên QR điểm danh) và phải đổi mật khẩu lần đầu.
         </p>
       ) : null}
 
       <div className="grid grid-cols-2 gap-4">
-        {student?.studentCode ? (
+        {isNewFull ? (
           <div className="col-span-2">
-            <label className="mb-2 block text-sm font-medium text-gray-700">Mã học sinh</label>
+            <label className="mb-2 block text-sm font-medium text-gray-700">
+              CCCD / CMND <span className="text-red-500">*</span>
+            </label>
             <input
               type="text"
-              readOnly
-              value={student.studentCode}
-              className="w-full cursor-not-allowed rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 font-mono text-sm text-gray-800"
+              name="cccd"
+              inputMode="numeric"
+              autoComplete="off"
+              value={formData.cccd}
+              onChange={(e) =>
+                setFormData({
+                  ...formData,
+                  cccd: e.target.value.replace(/\D/g, "").slice(0, 12),
+                })
+              }
+              className="w-full rounded-xl border border-gray-200 px-3 py-2 font-mono outline-none focus:ring-2 focus:ring-primary/25"
+              placeholder="9 hoặc 12 chữ số"
+              required={isNewFull}
             />
-            <p className="mt-1 text-xs text-gray-500">
-              Định dạng: HS + 2 số năm nhập + 4 chữ ngành + 4 số (ví dụ HS26CNTT0001)
-            </p>
           </div>
-        ) : (
-          <>
-            {isNewFull ? (
-              <div className="col-span-2">
-                <label className="mb-2 block text-sm font-medium text-gray-700">
-                  CCCD / CMND <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  name="cccd"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  value={formData.cccd}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      cccd: e.target.value.replace(/\D/g, "").slice(0, 12),
-                    })
-                  }
-                  className="w-full rounded-xl border border-gray-200 px-3 py-2 font-mono outline-none focus:ring-2 focus:ring-primary/25"
-                  placeholder="9 hoặc 12 chữ số"
-                  required={isNewFull}
-                />
-              </div>
-            ) : null}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Năm nhập học <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="number"
-                name="intakeYear"
-                min={2000}
-                max={2099}
-                value={formData.intakeYear}
-                onChange={handleChange}
-                className="w-full rounded-xl border border-gray-200 px-3 py-2 font-mono outline-none focus:ring-2 focus:ring-primary/25"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Mã khóa (4 chữ A–Z) <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="text"
-                name="majorCode"
-                value={formData.majorCode}
-                onChange={handleChange}
-                maxLength={4}
-                minLength={4}
-                placeholder="CNTT"
-                className="w-full rounded-xl border border-gray-200 px-3 py-2 font-mono uppercase outline-none focus:ring-2 focus:ring-primary/25"
-                required
-                title="Đúng 4 chữ cái Latin (A–Z), ví dụ CNTT"
-              />
-            </div>
-          </>
-        )}
+        ) : null}
         <div className="col-span-2">
           <label className="block text-sm font-medium text-gray-700 mb-2">
             Họ và tên <span className="text-red-500">*</span>
@@ -440,8 +360,7 @@ const StudentForm = ({ student, onSave, onSaveFull, onCancel }: StudentFormProps
           </div>
         ) : (
           <div className="col-span-2 rounded-xl border border-dashed border-gray-200 bg-gray-50/50 px-3 py-2 text-sm text-gray-600">
-            Email trường sẽ có dạng: <span className="font-mono text-gray-800">họ+tên_lót+mãHS@student.edu.vn</span> (tự động sau
-            khi lưu).
+            Email trường được tạo tự động theo họ tên sau khi lưu hồ sơ mới.
           </div>
         )}
 

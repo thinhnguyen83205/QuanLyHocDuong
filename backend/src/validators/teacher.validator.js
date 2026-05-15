@@ -1,11 +1,5 @@
 const { AppError } = require('../errors/AppError');
-
-function parseOptionalDate(raw, field) {
-  if (raw == null || String(raw).trim() === '') return undefined;
-  const d = new Date(String(raw));
-  if (Number.isNaN(d.getTime())) throw new AppError(`${field} không hợp lệ`, 400);
-  return String(raw);
-}
+const { parseOptionalDate } = require('./_helpers');
 
 /** @param {Record<string, unknown>} body */
 function validateCreateTeacher(body) {
@@ -19,9 +13,7 @@ function validateCreateTeacher(body) {
   if (!Number.isInteger(intakeYear) || intakeYear < 2000 || intakeYear > 2099) {
     throw new AppError('intakeYear không hợp lệ', 400);
   }
-  const majorCode = String(body.majorCode || '')
-    .trim()
-    .toUpperCase();
+  const majorCode = String(body.majorCode || '').trim().toUpperCase();
   if (!/^[A-Z]{4}$/.test(majorCode)) {
     throw new AppError('majorCode phải gồm đúng 4 chữ cái A-Z', 400);
   }

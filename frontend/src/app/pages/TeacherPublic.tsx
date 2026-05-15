@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router";
 import axios from "axios";
 import { api } from "../../lib/api";
+import { extractApiErrorMessage } from "../../lib/httpError";
 import { MotionButton } from "../components/MotionButton";
 import { Card } from "../components/Card";
 
@@ -71,11 +72,7 @@ const TeacherPublic = () => {
       setCheckMsg("Đã ghi nhận điểm danh.");
       setData((prev) => (prev ? { ...prev, checkedInToday: true } : prev));
     } catch (e: unknown) {
-      const msg =
-        typeof e === "object" && e !== null && "response" in e
-          ? (e as { response?: { data?: { error?: string } } }).response?.data?.error
-          : null;
-      setCheckMsg(msg || "Không ghi nhận được (cần đăng nhập quản trị / giáo viên).");
+      setCheckMsg(extractApiErrorMessage(e) || "Không ghi nhận được (cần đăng nhập quản trị / giáo viên).");
     } finally {
       setChecking(false);
     }

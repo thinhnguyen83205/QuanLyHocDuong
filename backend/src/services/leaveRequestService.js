@@ -1,27 +1,7 @@
 const prisma = require('../lib/prisma');
 const { AppError } = require('../errors/AppError');
 const { writeAuditLog } = require('./auditLogService');
-
-/** @param {string} s */
-function parseDateOnlyUtc(s) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s).trim());
-  if (!m) return null;
-  const y = Number(m[1]);
-  const mo = Number(m[2]) - 1;
-  const d = Number(m[3]);
-  return new Date(Date.UTC(y, mo, d));
-}
-
-/** @param {Date} start @param {Date} end */
-function eachUtcDateInclusive(start, end) {
-  const t0 = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
-  const t1 = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
-  const out = [];
-  for (let t = t0; t <= t1; t += 86400000) {
-    out.push(new Date(t));
-  }
-  return out;
-}
+const { parseDateOnlyUtc, eachUtcDateInclusive } = require('../utils/dateOnly');
 
 /**
  * @param {number} parentId
@@ -291,5 +271,4 @@ module.exports = {
   createLeaveRequest,
   listLeaveRequests,
   reviewLeaveRequest,
-  parseDateOnlyUtc,
 };

@@ -1,0 +1,11 @@
+node_modules/
+dist/
+build/
+coverage/
+backend/uploads/
+**/*.min.js
+**/*.min.css
+package-lock.json
+.env
+.env.*
+sql/prisma/migrations/

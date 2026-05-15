@@ -115,7 +115,5 @@ async function assertJobOwner(userId, jobId) {
 
 module.exports = {
   enqueueReportOverviewExport,
-  getJob,
   assertJobOwner,
-  buildReportOverviewXlsxBuffer,
 };
